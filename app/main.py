@@ -36,8 +36,14 @@ def make_image_fetcher(session: aiohttp.ClientSession, max_bytes: int = 10 * 102
                 if resp.status != 200:
                     log.warning("image %s: HTTP %s", url.split("?")[0], resp.status)
                     return None
-                data = await resp.content.read(max_bytes + 1)
-                return data if len(data) <= max_bytes else None
+                if resp.content_length and resp.content_length > max_bytes:
+                    return None
+                data = bytearray()
+                async for chunk in resp.content.iter_chunked(256 * 1024):
+                    data += chunk
+                    if len(data) > max_bytes:
+                        return None
+                return bytes(data)
         except Exception as e:  # noqa: BLE001
             log.warning("image %s: %s", url.split("?")[0], e)
             return None

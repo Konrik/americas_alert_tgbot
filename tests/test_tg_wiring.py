@@ -105,3 +105,27 @@ async def test_editor_group_member_button_through_dispatcher(app, monkeypatch):
     assert app.repo.channel_mode(ev.channel_id) == "off"
     assert posted and posted[-1][0] == GROUP and "заглушил" in posted[-1][1]
     await bot.session.close()
+
+
+async def test_image_fetcher_reads_whole_body():
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    from app.main import make_image_fetcher
+    big = bytes([0x89]) + b"PNG" + b"x" * (3 * 1024 * 1024)
+
+    async def img(request):
+        resp = web.StreamResponse()
+        await resp.prepare(request)
+        for i in range(0, len(big), 100_000):  # arrives in many pieces
+            await resp.write(big[i:i + 100_000])
+        return resp
+    app = web.Application()
+    app.router.add_get("/img.png", img)
+    server = TestServer(app)
+    await server.start_server()
+    import aiohttp
+    async with aiohttp.ClientSession() as s:
+        assert await make_image_fetcher(s)(str(server.make_url("/img.png"))) == big
+        assert await make_image_fetcher(s, max_bytes=1024)(str(server.make_url("/img.png"))) is None
+    await server.close()
