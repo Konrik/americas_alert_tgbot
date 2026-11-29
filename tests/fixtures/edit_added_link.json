@@ -1,0 +1,13 @@
+{
+  "id": "1300000000000000002",
+  "channel_id": "200000000000000001",
+  "guild_id": "100000000000000001",
+  "type": 0,
+  "author": {"id": "500000000000000001", "username": "chandler", "global_name": "chandler"},
+  "content": "Also: the old 0.3 saves are NOT compatible, back them up. Please do not download builds from random reuploads - only from the links above.\nEDIT: pixeldrain mirror https://pixeldrain.com/u/Qw3rTy",
+  "timestamp": "2026-11-28T18:00:40.000000+00:00",
+  "edited_timestamp": "2026-11-28T18:05:00.000000+00:00",
+  "mention_everyone": false,
+  "attachments": [],
+  "embeds": []
+}

@@ -1,0 +1,13 @@
+{
+  "id": "1300000000000000010",
+  "channel_id": "200000000000000003",
+  "guild_id": "100000000000000001",
+  "type": 0,
+  "author": {"id": "500000000000000001", "username": "chandler"},
+  "content": "Whiplash_v0.4.2.zip\nSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\nMD5: 098f6bcd4621d373cade4e832627b4f6\n\n3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b  Whiplash_Launcher_1.2.exe",
+  "timestamp": "2026-11-28T17:55:00.000000+00:00",
+  "edited_timestamp": null,
+  "mention_everyone": false,
+  "attachments": [],
+  "embeds": []
+}

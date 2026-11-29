@@ -1,0 +1,15 @@
+{
+  "id": "1300000000000000030",
+  "channel_id": "200000000000000001",
+  "guild_id": "100000000000000001",
+  "type": 0,
+  "author": {"id": "500000000000000077", "username": "newdev", "global_name": "New Dev"},
+  "content": "hotfix for the save bug",
+  "timestamp": "2026-11-28T19:00:00.000000+00:00",
+  "edited_timestamp": null,
+  "mention_everyone": false,
+  "attachments": [{"id": "900000000000000001", "filename": "Whiplash_v0.4.2.zip", "content_type": "application/zip",
+                   "size": 734003200, "url": "https://fluxerusercontent.com/attachments/200000000000000001/900000000000000001/Whiplash_v0.4.2.zip?ex=abc&sig=def",
+                   "proxy_url": null, "flags": 0, "content_hash": null, "title": null, "description": null, "expires_at": null}],
+  "embeds": []
+}
