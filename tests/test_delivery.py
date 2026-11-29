@@ -335,3 +335,35 @@ def test_admin_keyboard_edit_and_moderation_buttons():
         assert (EvCb(a="ed", e=7).pack() in d) is has_ed, status
         assert (EvCb(a="ok", e=7).pack() in d) is has_ok, status
         assert EvCb(a="bad", e=7).pack() in d
+
+
+# ------------------------------------------------------------------ image attachments -> album under the post
+async def test_images_sent_as_album_once_uploaded(app):
+    from app.core.router import image_attachments
+    await trust_all(app)
+    await app.repo.set_kv("admin_copy", "all")
+    fetched = []
+
+    async def fetch(url):
+        fetched.append(url)
+        return b"PNGDATA"
+    app.delivery.fetch_image = fetch
+    att = [{"id": "a1", "filename": "shot.png", "url": "https://fluxerusercontent.com/a/shot.png?ex=1",
+            "size": 1000, "content_type": "image/png"},
+           {"id": "a2", "filename": "huge.jpg", "url": "https://fluxerusercontent.com/a/huge.jpg",
+            "size": 50 * 1024 * 1024, "content_type": "image/jpeg"},
+           {"id": "a3", "filename": "tool.zip", "url": "https://fluxerusercontent.com/a/tool.zip", "size": 10}]
+    msg = fresh("announcement_everyone.json", attachments=att)
+    assert [i["name"] for i in image_attachments([msg])] == ["shot.png"]   # too big / not an image -> skipped
+    await app.router.on_message(msg)
+    await app.settle()
+    calls = app.sender.photo_calls
+    chats = {c[0] for c in calls}
+    assert GROUP in chats and ADMIN in chats
+    assert fetched == ["https://fluxerusercontent.com/a/shot.png?ex=1"]          # downloaded once
+    uploads = [c for c in calls if not isinstance(c[1][0], str)]
+    assert len(uploads) == 1 and uploads[0][1] == [("shot.png", b"PNGDATA")]    # uploaded once
+    assert all(c[1] == ["fid-shot.png"] for c in calls if c is not uploads[0])  # then file_id
+    post = app.sender.sends(GROUP)[0]
+    assert next(c for c in calls if c[0] == GROUP)[2] == post.message_id         # reply to the post
+    assert "shot.png" not in post.text and "tool.zip" in post.text

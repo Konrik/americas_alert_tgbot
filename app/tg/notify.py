@@ -37,6 +37,13 @@ class Sender(Protocol):
 
     async def edit(self, chat_id: int, message_id: int, text: str, *, markup: Any) -> None: ...
 
+    async def send_photos(self, chat_id: int, photos: list[Any], *, topic_id: int | None, reply_to: int | None,
+                          silent: bool) -> list[str]: ...
+
+
+# A photo is either a Telegram file_id (str) or (filename, bytes) to upload.
+Photo = str | tuple[str, bytes]
+
 
 class AiogramSender:
     def __init__(self, bot: Any) -> None:
@@ -56,6 +63,36 @@ class AiogramSender:
         async with self._translate(edit=True):
             await self.bot.edit_message_text(text=text, chat_id=chat_id, message_id=message_id, reply_markup=markup,
                                              link_preview_options=LinkPreviewOptions(is_disabled=True))
+
+    async def send_photos(self, chat_id: int, photos: list[Photo], *, topic_id: int | None, reply_to: int | None,
+                          silent: bool) -> list[str]:
+        """One photo or an album, as a reply to the post. Returns file_ids to reuse for other chats.
+        Telegram refuses some images as photos (odd dimensions): those go as documents instead."""
+        from aiogram.exceptions import TelegramBadRequest
+        from aiogram.types import BufferedInputFile, InputMediaDocument, InputMediaPhoto, ReplyParameters
+
+        def media(p: Photo) -> Any:
+            return p if isinstance(p, str) else BufferedInputFile(p[1], filename=p[0])
+        kw = dict(message_thread_id=topic_id, disable_notification=silent,
+                  reply_parameters=ReplyParameters(message_id=reply_to, allow_sending_without_reply=True)
+                  if reply_to else None)
+        async with self._translate():
+            try:
+                if len(photos) == 1:
+                    m = await self.bot.send_photo(chat_id, media(photos[0]), **kw)
+                    return [m.photo[-1].file_id] if m.photo else []
+                msgs = await self.bot.send_media_group(chat_id, [InputMediaPhoto(media=media(p)) for p in photos], **kw)
+                return [m.photo[-1].file_id for m in msgs if m.photo]
+            except TelegramBadRequest as e:
+                if any(isinstance(p, str) for p in photos):
+                    raise  # cached photo file_ids: nothing to fall back to
+                log.info("photos rejected (%s), sending as documents", e)
+                if len(photos) == 1:
+                    await self.bot.send_document(chat_id, media(photos[0]), **kw)
+                else:
+                    await self.bot.send_media_group(chat_id, [InputMediaDocument(media=media(p)) for p in photos], **kw)
+                return []
+        raise AssertionError("unreachable")
 
     class _translate:
         def __init__(self, edit: bool = False) -> None:
@@ -85,13 +122,14 @@ class AiogramSender:
 
 @dataclass
 class Job:
-    kind: str                      # send | edit
+    kind: str                      # send | edit | photos
     chat_id: int
     text: str
     topic_id: int | None = None
     markup: Any = None
     silent: bool = False
     message_id: int | None = None
+    photos: list[Any] | None = None       # kind == "photos"
     future: asyncio.Future = field(default=None)  # type: ignore[assignment]
     attempts: int = 0
 
@@ -159,7 +197,7 @@ class SendQueue:
             job.future.set_result(None)
             return job.future
         lane = self._lanes.setdefault(job.chat_id, _Lane())
-        (lane.sends if job.kind == "send" else lane.edits).append(job)
+        (lane.edits if job.kind == "edit" else lane.sends).append(job)
         if lane.task is None or lane.task.done():
             lane.task = loop.create_task(self._run_lane(job.chat_id, lane))
         return job.future
@@ -172,6 +210,12 @@ class SendQueue:
     async def edit(self, chat_id: int, message_id: int, text: str, *, markup: Any = None) -> bool:
         res = await self.submit(Job("edit", chat_id, text, markup=markup, message_id=message_id))
         return bool(res)
+
+    async def send_photos(self, chat_id: int, photos: list[Any], *, topic_id: int | None = None,
+                          reply_to: int | None = None, silent: bool = True) -> list[str] | None:
+        """Album under a post. Returns file_ids ([] if sent as documents) or None on failure."""
+        return await self.submit(Job("photos", chat_id, "", topic_id=topic_id, silent=silent, message_id=reply_to,
+                                     photos=photos))
 
     async def drain(self, timeout: float = 10.0) -> None:
         tasks = [lane.task for lane in self._lanes.values() if lane.task and not lane.task.done()]
@@ -208,6 +252,9 @@ class SendQueue:
                 if job.kind == "send":
                     res: Any = await self.sender.send(job.chat_id, job.text, topic_id=job.topic_id,
                                                       markup=job.markup, silent=job.silent)
+                elif job.kind == "photos":
+                    res = await self.sender.send_photos(job.chat_id, job.photos or [], topic_id=job.topic_id,
+                                                        reply_to=job.message_id, silent=job.silent)
                 else:
                     assert job.message_id is not None
                     await self.sender.edit(job.chat_id, job.message_id, job.text, markup=job.markup)
@@ -221,7 +268,7 @@ class SendQueue:
             except RetryAfter as e:
                 log.warning("TG RetryAfter %.1fs for chat %s", e.seconds, chat_id)
                 lane.last_sent = time.monotonic() + e.seconds
-                (lane.sends if job.kind == "send" else lane.edits).appendleft(job)
+                (lane.edits if job.kind == "edit" else lane.sends).appendleft(job)
             except ChatForbidden as e:
                 log.info("TG chat %s forbidden: %s", chat_id, e)
                 self.failed_count += 1
@@ -251,7 +298,7 @@ class SendQueue:
                 else:
                     log.warning("TG %s to %s error (%s), retrying", job.kind, chat_id, e)
                     lane.last_sent = time.monotonic() + min(2 ** job.attempts, 30)
-                    (lane.sends if job.kind == "send" else lane.edits).appendleft(job)
+                    (lane.edits if job.kind == "edit" else lane.sends).appendleft(job)
 
     @staticmethod
     def _fail_lane(lane: _Lane, job: Job) -> None:

@@ -27,6 +27,26 @@ from app.tg.render import esc
 
 log = logging.getLogger(__name__)
 
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+IMAGE_MAX_BYTES = 10 * 1024 * 1024   # Telegram photo upload limit
+IMAGE_MAX_COUNT = 10                 # one album
+
+
+def image_attachments(messages: list[Message]) -> list[dict]:
+    """Image attachments to re-send to Telegram as photos (album under the post)."""
+    out: list[dict] = []
+    for m in messages:
+        for a in m.attachments:
+            name = (a.filename or "").lower()
+            ctype = (a.content_type or "").lower()
+            if not a.url or not (ctype in IMAGE_TYPES or name.endswith(IMAGE_EXTS)):
+                continue
+            if a.size and a.size > IMAGE_MAX_BYTES:
+                continue
+            out.append({"url": a.url, "name": a.filename or "image.png", "size": a.size})
+    return out[:IMAGE_MAX_COUNT]
+
 ACCEPTED_MESSAGE_TYPES = {0, 19, 21}  # DEFAULT, REPLY, THREAD_STARTER_MESSAGE
 MAX_LLM_CHARS = 12000
 
@@ -282,7 +302,8 @@ class Router:
                             kind: str, urls: list[str], dup: int, category: str, source: dict[str, str],
                             summary_state: str | None = None, raw: str | None = None, text: str = "",
                             include_hashes: bool = True, extra_meta: dict | None = None,
-                            message_ids: list[str] | None = None) -> EventRow:
+                            message_ids: list[str] | None = None,
+                            images: list[dict] | None = None) -> EventRow:
         hashes = [h.as_dict() for h in fast.hashes] if include_hashes else []
         if include_hashes and fast.files:
             known = {h["value"].lower() for h in hashes}
@@ -298,6 +319,10 @@ class Router:
             meta["summary_state"] = summary_state
         if raw is not None:
             meta["raw"] = raw
+        if images is None:
+            images = image_attachments([msg]) if msg else []
+        if images:
+            meta["images"] = images
         if extra_meta:
             meta.update(extra_meta)
         ev = await self.repo.create_event(
@@ -426,7 +451,7 @@ class Router:
             text=self._items_text(res["items"]) if res else "",
             extra_meta={**meta, **({"categories": sorted({i["type"] for i in res["items"]}),
                                     "items": [i["text"] for i in res["items"]]} if res else {})},
-            message_ids=[m.id for m in messages])
+            message_ids=[m.id for m in messages], images=image_attachments(messages))
         if res:
             await self.repo.add_sent_items(guild_id, [i["text"] for i in res["items"]])
         return ev
@@ -466,7 +491,7 @@ class Router:
                 base = await self.repo.get_event(seen.event_id) if seen.event_id else None
                 sub = FastResult(triggers=fast.triggers, urls=new_urls, files=fast.files, versions=[])
                 await self._create_event(
-                    msg.guild_id, msg.channel_id, msg, sub, kind="edit_links", urls=new_urls, dup=0,
+                    msg.guild_id, msg.channel_id, msg, sub, kind="edit_links", urls=new_urls, dup=0, images=[],
                     category=base.category if base else fast.guess_category(msg.full_text),
                     source={msg.id: msg.full_text}, text=base.text if base else "",
                     extra_meta={"edited_links": True, "base_event": base.id if base else None})

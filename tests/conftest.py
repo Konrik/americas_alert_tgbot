@@ -59,6 +59,7 @@ class FakeSender:
         self._next_id = 1000
         self.forbidden: set[int] = set()
         self.retry_after: dict[int, int] = {}  # chat_id -> number of RetryAfter to raise first
+        self.photo_calls: list[tuple[int, list, int | None]] = []
 
     async def send(self, chat_id: int, text: str, *, topic_id: int | None, markup: Any, silent: bool) -> int:
         if chat_id in self.forbidden:
@@ -74,6 +75,13 @@ class FakeSender:
         if chat_id in self.forbidden:
             raise ChatForbidden("blocked")
         self.calls.append(Sent("edit", chat_id, text, markup, message_id=message_id))
+
+    async def send_photos(self, chat_id: int, photos: list, *, topic_id: int | None, reply_to: int | None,
+                          silent: bool) -> list[str]:
+        if chat_id in self.forbidden:
+            raise ChatForbidden("blocked")
+        self.photo_calls.append((chat_id, list(photos), reply_to))
+        return [p if isinstance(p, str) else f"fid-{p[0]}" for p in photos]
 
     def sends(self, chat_id: int | None = None) -> list[Sent]:
         return [c for c in self.calls if c.kind == "send" and (chat_id is None or c.chat_id == chat_id)]

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from collections import OrderedDict
+from typing import Any, Awaitable, Callable
 
 from app.config import Settings
 from app.db.repo import EventRow, Repo
@@ -30,6 +31,10 @@ class Delivery:
         self.settings = settings
         self._inflight: dict[int, asyncio.Task] = {}
         self._locks: dict[int, asyncio.Lock] = {}
+        # Downloads an attachment (Fluxer session, maybe via proxy); None = failed / too big.
+        self.fetch_image: Callable[[str], Awaitable[bytes | None]] | None = None
+        self._photo_ids: OrderedDict[int, list[str]] = OrderedDict()   # event_id -> uploaded file_ids
+        self._photo_locks: dict[int, asyncio.Lock] = {}
 
     # ------------------------------------------------------------------ settings
     @property
@@ -206,7 +211,34 @@ class Delivery:
         await self.repo.add_delivery(ev.id, chat_id, topic_id, first, audience)
         for p in parts[1:]:
             await self.queue.send(chat_id, p, topic_id=topic_id, silent=True)
+        if ev.meta.get("images") and self.fetch_image:
+            try:
+                await self._send_images(ev, chat_id, topic_id, first)
+            except Exception:  # noqa: BLE001 - photos are a bonus; the post is already out
+                log.exception("images for event %s to %s failed", ev.id, chat_id)
         return first
+
+    async def _send_images(self, ev: EventRow, chat_id: int, topic_id: int | None, reply_to: int) -> None:
+        """Album as a reply to the post. Uploaded once, then re-used by file_id for the other chats."""
+        lock = self._photo_locks.setdefault(ev.id, asyncio.Lock())
+        async with lock:
+            ids = self._photo_ids.get(ev.id)
+            if ids:
+                await self.queue.send_photos(chat_id, list(ids), topic_id=topic_id, reply_to=reply_to)
+                return
+            assert self.fetch_image is not None
+            images = ev.meta.get("images") or []
+            blobs = await asyncio.gather(*(self.fetch_image(i["url"]) for i in images))
+            photos = [(i.get("name") or "image.png", b) for i, b in zip(images, blobs) if b]
+            if not photos:
+                log.warning("event %s: no image could be downloaded", ev.id)
+                return
+            res = await self.queue.send_photos(chat_id, photos, topic_id=topic_id, reply_to=reply_to)
+            if res and len(res) == len(photos):
+                self._photo_ids[ev.id] = res
+                while len(self._photo_ids) > 200:
+                    old_id, _ = self._photo_ids.popitem(last=False)
+                    self._photo_locks.pop(old_id, None)
 
     async def notify_admins(self, text: str, markup: Any = None) -> None:
         """Service messages: ONLY admins, never the group."""

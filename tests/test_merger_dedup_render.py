@@ -133,6 +133,20 @@ def test_instant_without_summary_shows_source_excerpt():
     none = render_event(ev(source=src, meta={"summary_state": "none"}), ctx, "admin")[0]
     assert "<blockquote>" in none and "не новость" in none
     done = render_event(ev(source=src, text="Release 1.2", meta={"summary_state": "done"}), ctx, "group")[0]
-    assert "<blockquote>" not in done and "Release 1.2" in done
-    long = render_event(ev(source={"1": "x" * 2000}), ctx, "group")[0]
-    assert "x" * 500 + "…" in long and "x" * 501 not in long
+    assert done.index("<blockquote>") < done.index("📝 Release 1.2")   # original first, then the LLM
+    long = render_event(ev(source={"1": "x" * 3000}), ctx, "group")[0]
+    assert "<blockquote expandable>" in long and "x" * 1000 + "…" in long and "x" * 1001 not in long
+    digest = render_event(ev(kind="digest", source=src, text="Сводка"), ctx, "group")[0]
+    assert "<blockquote" not in digest
+
+
+def test_image_attachments_not_listed_as_links():
+    img = "https://fluxerusercontent.com/attachments/1/2/shot.png?ex=1&hm=2"
+    e = ev(links=[img, "https://evil.biz/x"],
+           meta={"images": [{"url": img, "name": "shot.png", "size": 10}],
+                 "files": [{"name": "shot.png", "size": 10}, {"name": "build.zip", "size": 5}]})
+    t = render_event(e, RenderCtx("G", "c", True, set()), "group")[0]
+    assert "fluxerusercontent" not in t and "shot.png" not in t
+    assert "evil.biz" in t and "build.zip" in t
+    from app.tg.render import untrusted_links
+    assert untrusted_links(e, set()) == ["https://evil.biz/x"]

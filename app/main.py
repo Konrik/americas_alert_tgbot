@@ -29,6 +29,21 @@ from app.tg.notify import AiogramSender, SendQueue
 log = logging.getLogger("app")
 
 
+def make_image_fetcher(session: aiohttp.ClientSession, max_bytes: int = 10 * 1024 * 1024):
+    async def fetch(url: str) -> bytes | None:
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                if resp.status != 200:
+                    log.warning("image %s: HTTP %s", url.split("?")[0], resp.status)
+                    return None
+                data = await resp.content.read(max_bytes + 1)
+                return data if len(data) <= max_bytes else None
+        except Exception as e:  # noqa: BLE001
+            log.warning("image %s: %s", url.split("?")[0], e)
+            return None
+    return fetch
+
+
 def create_fluxer_session(proxy: str = "") -> aiohttp.ClientSession:
     """Session for Fluxer REST + gateway; `proxy` (FLUXER_PROXY) is an http/socks4/socks5 URL."""
     if not proxy:
@@ -108,6 +123,7 @@ async def run(settings: Settings) -> None:
 
     http = aiohttp.ClientSession()  # direct: AUTO_VERIFY downloads
     fluxer_http = create_fluxer_session(settings.fluxer_proxy)
+    delivery.fetch_image = make_image_fetcher(fluxer_http)  # attachments live on Fluxer's CDN
     if settings.fluxer_proxy:
         log.info("Fluxer via proxy %s", settings.fluxer_proxy.split("@")[-1])
     llm = DeepSeekClient(settings, repo)

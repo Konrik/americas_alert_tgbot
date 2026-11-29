@@ -12,7 +12,8 @@ from app.core.fastpath import domain_matches, domain_of
 from app.db.repo import EventRow
 
 TG_LIMIT = 4096
-EXCERPT_LIMIT = 500
+EXCERPT_LIMIT = 1000
+EXPANDABLE_FROM = 400  # longer quotes are collapsed (tap to expand)
 SEP = "━━━━━━━━━━━━"
 CATEGORY_EMOJI = {
     "RELEASE": "⚡", "LAUNCHER": "🚀", "LEAK": "💧", "IMPORTANT": "❗",
@@ -91,8 +92,14 @@ def source_excerpt(source: dict[str, str], limit: int = EXCERPT_LIMIT) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
+def image_urls(ev: EventRow) -> set[str]:
+    """Attachments that go to Telegram as photos: not listed as links, not counted as foreign domains."""
+    return {i["url"] for i in ev.meta.get("images") or [] if i.get("url")}
+
+
 def untrusted_links(ev: EventRow, trusted_domains: set[str]) -> list[str]:
-    return [u for u in ev.links if not domain_matches(domain_of(u), trusted_domains)]
+    imgs = image_urls(ev)
+    return [u for u in ev.links if u not in imgs and not domain_matches(domain_of(u), trusted_domains)]
 
 
 def render_event(ev: EventRow, ctx: RenderCtx, audience: str) -> list[str]:
@@ -112,15 +119,16 @@ def render_event(ev: EventRow, ctx: RenderCtx, audience: str) -> list[str]:
     lines.append(SEP)
 
     state = meta.get("summary_state")
+    # The original message first, then the LLM's take on it.
+    excerpt = source_excerpt(ev.source) if ev.kind in ("instant", "summary") and not meta.get("raw") else ""
+    if excerpt:
+        tag = "<blockquote expandable>" if len(excerpt) > EXPANDABLE_FROM else "<blockquote>"
+        lines.append(f"{tag}{esc(excerpt)}</blockquote>")
     if ev.text:
         for i, para in enumerate(ev.text.split("\n")):
             if para.strip():
                 lines.append(("📝 " if i == 0 else "") + esc(para))
     else:
-        # No summary (yet): show what triggered the push so the post is never empty.
-        excerpt = source_excerpt(ev.source) if ev.kind == "instant" and not meta.get("raw") else ""
-        if excerpt:
-            lines.append(f"<blockquote>{esc(excerpt)}</blockquote>")
         if state == "pending":
             lines.append("⏳ <i>сводка готовится…</i>")
         elif state == "unavailable":
@@ -135,7 +143,11 @@ def render_event(ev: EventRow, ctx: RenderCtx, audience: str) -> list[str]:
 
     detail: list[str] = []
     bad = set(untrusted_links(ev, ctx.trusted_domains))
+    imgs = image_urls(ev)
+    img_names = {i.get("name") for i in meta.get("images") or []}
     for u in ev.links:
+        if u in imgs:
+            continue  # sent as a photo under the post
         warn = " ⚠️ <i>домен не в белом списке</i>" if u in bad else ""
         v = (meta.get("verify") or {}).get(u)
         vmark = {"ok": " ✅ SHA256 совпадает", "mismatch": " ❌ <b>SHA256 НЕ совпадает</b>"}.get(v or "", "")
@@ -143,6 +155,8 @@ def render_event(ev: EventRow, ctx: RenderCtx, audience: str) -> list[str]:
     if meta.get("dup_links"):
         detail.append(f"♻️ <i>ещё {meta['dup_links']} ссыл. уже присылались</i>")
     for f in meta.get("files") or []:
+        if f.get("name") in img_names:
+            continue
         size = f" ({fmt_size(f['size'])})" if f.get("size") else ""
         detail.append(f"📎 {esc(f['name'])}{size}")
     if meta.get("versions"):
