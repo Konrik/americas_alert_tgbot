@@ -61,11 +61,15 @@ class Delivery:
             hash_channel_names=hash_chans,
         )
 
+    # "editors" = the bound group is in editor mode: same text and buttons as admins get.
     def render(self, ev: EventRow, audience: str) -> list[str]:
-        return render_event(ev, self.render_ctx(ev), audience)
+        return render_event(ev, self.render_ctx(ev), "admin" if audience == "editors" else audience)
 
     def keyboard(self, ev: EventRow, audience: str) -> Any:
-        return notification_kb(ev, audience, self.settings.fluxer_web_base)
+        return notification_kb(ev, "admin" if audience == "editors" else audience, self.settings.fluxer_web_base)
+
+    def group_audience(self, chat_id: int) -> str:
+        return "editors" if chat_id in self.repo.editor_chats() else "group"
 
     def is_clean(self, ev: EventRow) -> bool:
         """Trusted author and every link on a trusted domain."""
@@ -101,6 +105,11 @@ class Delivery:
             ev.status = "pending_moderation"
             await self.repo.set_event_status(ev.id, ev.status)
             await self._send_admins(ev)
+            target = self.group_target(ev.guild_id)
+            if target and self.group_audience(target[0]) == "editors":
+                # The editors' group moderates too; after approval this copy is edited, not re-sent.
+                await self._deliver(ev, target[0], target[1], "editors", self.render(ev, "editors"),
+                                    self.keyboard(ev, "editors"), silent=False)
             return ev.status
 
     async def approve(self, event_id: int) -> EventRow | None:
@@ -173,8 +182,9 @@ class Delivery:
                 got.add(a)
         target = self.group_target(ev.guild_id)
         if target:
-            jobs.append(self._deliver(ev, target[0], target[1], "group", self.render(ev, "group"),
-                                      self.keyboard(ev, "group"), silent=silent))
+            aud = self.group_audience(target[0])
+            jobs.append(self._deliver(ev, target[0], target[1], aud, self.render(ev, aud),
+                                      self.keyboard(ev, aud), silent=silent))
         subs = await self.repo.subscribers_for(ev.guild_id, self.event_categories(ev))
         if subs:
             parts_s, kb_s = self.render(ev, "subscriber"), self.keyboard(ev, "subscriber")

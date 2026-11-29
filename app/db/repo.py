@@ -243,6 +243,19 @@ class Repo:
                          (key, value))
         self._kv[key] = value
 
+    def editor_chats(self) -> set[int]:
+        """Chats switched to editor mode (/editors): every member may use the buttons under posts."""
+        raw = self.get_kv("editor_chats") or ""
+        return {int(x) for x in raw.split(",") if x.strip().lstrip("-").isdigit()}
+
+    async def set_editor_chat(self, chat_id: int, on: bool) -> None:
+        chats = self.editor_chats()
+        if on:
+            chats.add(chat_id)
+        else:
+            chats.discard(chat_id)
+        await self.set_kv("editor_chats", ",".join(str(c) for c in sorted(chats)))
+
     # ------------------------------------------------------------------ guilds
     async def upsert_guild(self, guild_id: str, name: str) -> tuple[GuildRow, bool]:
         """Returns (row, is_new)."""

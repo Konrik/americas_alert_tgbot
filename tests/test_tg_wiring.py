@@ -60,3 +60,48 @@ async def test_create_fluxer_session_proxy():
     assert isinstance(proxied.connector, ProxyConnector)
     await plain.close()
     await proxied.close()
+
+
+async def test_editor_group_member_button_through_dispatcher(app, monkeypatch):
+    from aiogram.types import CallbackQuery
+
+    from app.tg.callbacks import EvCb
+    from tests.conftest import GROUP
+    from tests.test_router import fresh, trust_all
+    await trust_all(app)
+    await app.repo.set_editor_chat(GROUP, True)
+    await app.router.on_message(fresh("announcement_everyone.json"))
+    await app.settle()
+    ev = await app.repo.get_event(1)
+    ctx = AppContext(settings=app.settings, repo=app.repo, queue=app.queue, delivery=app.delivery,
+                     llm=app.llm, worker=app.worker, router=app.router)  # type: ignore[arg-type]
+    from app.tg import user as user_mod
+    from app.tg.admin import moderation, servers, system
+    for r in (system.router, servers.router, moderation.router, user_mod.router):
+        r._parent_router = None  # module-level routers: detach from the dispatcher of the previous test
+    dp = create_dispatcher(ctx)
+    bot = create_bot("123456:" + "A" * 35)
+    answers, posted = [], []
+
+    async def fake_cb_answer(self, text=None, **kw):
+        answers.append(text)
+
+    async def fake_msg_answer(self, text, **kw):
+        posted.append((self.chat.id, text))
+    monkeypatch.setattr(CallbackQuery, "answer", fake_cb_answer)
+    monkeypatch.setattr(Message, "answer", fake_msg_answer)
+
+    def press(chat_id: int, a: str) -> Update:
+        msg = Message(message_id=5, date=1764400000, chat=Chat(id=chat_id, type="supergroup", title="t"),
+                      from_user=User(id=1, is_bot=True, first_name="bot"), text="post")
+        return Update(update_id=2, callback_query=CallbackQuery(
+            id="1", chat_instance="x", from_user=User(id=777, is_bot=False, first_name="Member"),
+            message=msg, data=EvCb(a=a, e=1).pack()))
+
+    await dp.feed_update(bot, press(-999, "mu"))       # not an editor chat -> rejected by the guard
+    assert answers[-1] and "Только для админов" in answers[-1]
+    assert app.repo.channel_mode(ev.channel_id) != "off"
+    await dp.feed_update(bot, press(GROUP, "mu"))      # editor chat -> works
+    assert app.repo.channel_mode(ev.channel_id) == "off"
+    assert posted and posted[-1][0] == GROUP and "заглушил" in posted[-1][1]
+    await bot.session.close()

@@ -11,7 +11,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 from app.context import AppContext
 from app.tg import user
 from app.tg.admin import moderation, servers, system
-from app.tg.admin.middleware import AdminCallbackGuard, AdminOnlyMiddleware, IsAdmin
+from app.tg.admin.middleware import AdminCallbackGuard, AdminOnlyMiddleware, IsAdmin, IsEditor
 
 
 def create_bot(token: str, proxy: str = "") -> Bot:
@@ -31,9 +31,15 @@ def create_dispatcher(ctx: AppContext) -> Dispatcher:
     admin.callback_query.filter(IsAdmin(admin_ids))
     admin.message.middleware(AdminOnlyMiddleware(admin_ids))
     admin.callback_query.middleware(AdminOnlyMiddleware(admin_ids))
-    admin.include_routers(system.router, moderation.router, servers.router)
+    admin.include_routers(system.router, servers.router)
 
-    dp.include_routers(admin, user.router)
+    # Buttons under posts (+ the edit dialog): admins anywhere, everyone in an editor-mode chat.
+    editor = Router(name="editor")
+    editor.message.filter(IsEditor(admin_ids))
+    editor.callback_query.filter(IsEditor(admin_ids))
+    editor.include_router(moderation.router)
+
+    dp.include_routers(editor, admin, user.router)
     return dp
 
 
@@ -42,7 +48,7 @@ async def set_commands(bot: Bot, admin_ids: list[int]) -> None:
     admin_cmds = [BotCommand(command=c, description=d) for c, d in (
         ("servers", "Серверы и каналы"), ("status", "Состояние"), ("usage", "Расход LLM"),
         ("users", "Подписчики"), ("invite", "Инвайт-код"), ("broadcast", "Рассылка"),
-        ("settings", "Настройки"), ("help", "Помощь"))]
+        ("settings", "Настройки"), ("editors", "Режим редакции группы"), ("help", "Помощь"))]
     for aid in admin_ids:
         try:
             await bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=aid))

@@ -56,3 +56,4 @@ class SCb(CallbackData, prefix="s"):
 
 
 ADMIN_PREFIXES = ("ev", "g", "c", "it", "u", "bc", "st")
+EDITOR_PREFIX = "ev"  # buttons under posts: also open to members of an editor-mode chat (/editors)

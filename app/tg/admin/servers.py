@@ -396,6 +396,35 @@ async def cb_bind(cb: CallbackQuery, callback_data: GCb, ctx: AppContext) -> Non
                         f"Отвязать: <code>/unbind {g.id}</code>", kb.guild_card_kb(g))
 
 
+@router.message(Command("editors"))
+async def cmd_editors(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    """/editors [on|off] in a group: every member may use the buttons under posts there."""
+    if message.chat.type == "private":
+        return await message.answer(
+            "Отправьте <code>/editors</code> в группе, чтобы все её участники могли нажимать кнопки под новостями "
+            "(править, мусор, доверять автору, заглушить канал). <code>/editors off</code> выключает.")
+    on = (command.args or "").strip().lower() not in ("off", "0", "no", "нет", "выкл")
+    await ctx.repo.set_editor_chat(message.chat.id, on)
+    title = esc(message.chat.title or str(message.chat.id))
+    log.info("editor mode %s for chat %s by %s", "on" if on else "off", message.chat.id,
+             message.from_user.id if message.from_user else None)
+    if on:
+        group_note = ("✍️ <b>Режим редакции включён.</b> Все участники могут нажимать кнопки под новостями: "
+                      "✏️ править, ❌ мусор, ⭐ доверять автору, 🔇 заглушить канал. Кто что нажал, видно здесь.")
+        admin_note = (f"✍️ {title}: режим редакции включён. Новости приходят сюда, если сервер привязан: "
+                      f"<code>/bind &lt;guild_id&gt;</code> в этой группе.")
+    else:
+        group_note = "✍️ Режим редакции выключен: кнопки под новостями снова только у админов."
+        admin_note = f"✍️ {title}: режим редакции выключен."
+    await message.answer(group_note)
+    if message.from_user:
+        await ctx.queue.send(message.from_user.id, admin_note)
+    try:
+        await message.delete()
+    except Exception:  # noqa: BLE001 - no delete permission: fine
+        pass
+
+
 @router.message(Command("bind", "unbind"))
 async def cmd_bind(message: Message, command: CommandObject, ctx: AppContext) -> None:
     gid = (command.args or "").strip()

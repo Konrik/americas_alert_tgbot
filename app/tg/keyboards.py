@@ -27,14 +27,16 @@ def notification_kb(ev: EventRow, audience: str, web_base: str) -> Kb:
     rows = [[open_btn]]
     if ev.status == "pending_moderation":
         rows.append([Btn(text="✅ Разослать", callback_data=EvCb(a="ok", e=ev.id).pack()),
-                     Btn(text="✏️ Править", callback_data=EvCb(a="ed", e=ev.id).pack()),
-                     Btn(text="❌ Отклонить", callback_data=EvCb(a="no", e=ev.id).pack())])
+                     Btn(text="🚫 Отклонить", callback_data=EvCb(a="no", e=ev.id).pack())])
     row = []
     if ev.author_id:
         row.append(Btn(text="⭐ Доверять автору", callback_data=EvCb(a="tr", e=ev.id).pack()))
     row.append(Btn(text="🔇 Заглушить канал", callback_data=EvCb(a="mu", e=ev.id).pack()))
     rows.append(row)
-    rows.append([Btn(text="❌ Мусор", callback_data=EvCb(a="bad", e=ev.id).pack())])
+    last = [Btn(text="❌ Мусор", callback_data=EvCb(a="bad", e=ev.id).pack())]
+    if ev.status != "rejected":
+        last.insert(0, Btn(text="✏️ Править", callback_data=EvCb(a="ed", e=ev.id).pack()))
+    rows.append(last)
     return Kb(inline_keyboard=rows)
 
 

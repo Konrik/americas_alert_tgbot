@@ -244,3 +244,94 @@ async def test_admin_only_inner_middleware():
     object.__setattr__(cb, "answer", fake_answer)
     assert await mw(handler, cb, {}) is None and answered
     _ = load
+
+
+# ------------------------------------------------------------------ editor-mode group (/editors)
+class FakeChatCallback(FakeCallback):
+    def __init__(self, user_id: int, data: str, chat_id: int) -> None:
+        super().__init__(user_id, data)
+        self.message = SimpleNamespace(chat=SimpleNamespace(id=chat_id, type="supergroup"))
+
+
+async def test_editor_group_gets_admin_buttons(app):
+    await trust_all(app)
+    await app.repo.set_editor_chat(GROUP, True)
+    await app.router.on_message(fresh("announcement_everyone.json"))
+    await app.settle()
+    s = app.sender.sends(GROUP)
+    assert len(s) == 1
+    datas = callback_datas(s[0].markup)
+    for a in ("tr", "mu", "ed", "bad"):
+        assert EvCb(a=a, e=1).pack() in datas
+    assert {d.audience for d in await app.repo.deliveries(1)} >= {"editors"}
+    assert all(EvCb(a="ed", e=1).pack() in callback_datas(c.markup) for c in app.sender.edits(GROUP))
+    await app.repo.set_editor_chat(GROUP, False)
+    assert GROUP not in app.repo.editor_chats()
+
+
+async def test_editor_group_moderates_pending(app):
+    await app.repo.set_editor_chat(GROUP, True)
+    await app.repo.add_domain("*", "fluxerusercontent.com")
+    await app.router.on_message(fresh("attachment_post.json"))  # untrusted author, strict
+    await app.settle()
+    s = app.sender.sends(GROUP)
+    assert len(s) == 1 and EvCb(a="ok", e=1).pack() in callback_datas(s[0].markup)
+    await app.delivery.approve(1)
+    await app.settle()
+    assert len(app.sender.sends(GROUP)) == 1          # edited in place, not sent twice
+    assert EvCb(a="ok", e=1).pack() not in callback_datas(app.sender.edits(GROUP)[-1].markup)
+
+
+async def test_callback_guard_allows_post_buttons_in_editor_chat():
+    guard = AdminCallbackGuard([ADMIN])
+    ctx = SimpleNamespace(repo=SimpleNamespace(editor_chats=lambda: {GROUP}))
+
+    async def handler(event, data):
+        return "ok"
+
+    assert await guard(handler, FakeChatCallback(999, EvCb(a="mu", e=1).pack(), GROUP), {"ctx": ctx}) == "ok"
+    cb = FakeChatCallback(999, EvCb(a="mu", e=1).pack(), -555)
+    assert await guard(handler, cb, {"ctx": ctx}) is None and "Только для админов" in cb.answered
+    cb = FakeChatCallback(999, GCb(a="tog", g="1").pack(), GROUP)   # other admin buttons stay admin-only
+    assert await guard(handler, cb, {"ctx": ctx}) is None
+
+
+async def test_editor_member_buttons_only_for_events_in_that_chat(app):
+    from app.tg.admin import moderation
+    await trust_all(app)
+    await app.repo.set_editor_chat(GROUP, True)
+    await app.router.on_message(fresh("announcement_everyone.json"))
+    await app.settle()
+    ev = await app.repo.get_event(1)
+    posted = []
+
+    async def answer(text=None, show_alert=False, **kw):
+        cb.answered = text
+
+    async def post(text, **kw):
+        posted.append(text)
+
+    ctx = SimpleNamespace(repo=app.repo, settings=app.settings, delivery=app.delivery)
+    member = SimpleNamespace(id=4242, full_name="Member")
+    # a chat where the event was not posted -> refused
+    cb = SimpleNamespace(from_user=member, answer=answer, answered=None,
+                         message=SimpleNamespace(chat=SimpleNamespace(id=-777, type="supergroup"), answer=post))
+    await moderation.cb_event(cb, EvCb(a="mu", e=1), None, ctx)
+    assert "не из этого чата" in cb.answered and app.repo.channel_mode(ev.channel_id) != "off"
+    # the editors' group -> works and is announced in the group
+    cb = SimpleNamespace(from_user=member, answer=answer, answered=None,
+                         message=SimpleNamespace(chat=SimpleNamespace(id=GROUP, type="supergroup"), answer=post))
+    await moderation.cb_event(cb, EvCb(a="mu", e=1), None, ctx)
+    assert app.repo.channel_mode(ev.channel_id) == "off"
+    assert posted and "Member" in posted[-1] and "заглушил" in posted[-1]
+
+
+def test_admin_keyboard_edit_and_moderation_buttons():
+    from app.db.repo import EventRow
+    base = dict(id=7, guild_id="g", channel_id="c", message_id="m", category="RELEASE", text="", links=[],
+                hashes=[], ts=0, author_id="u", author_name="a", kind="instant", source={}, meta={})
+    for status, has_ed, has_ok in (("sent", True, False), ("pending_moderation", True, True), ("rejected", False, False)):
+        d = callback_datas(notification_kb(EventRow(status=status, **base), "admin", "https://w"))
+        assert (EvCb(a="ed", e=7).pack() in d) is has_ed, status
+        assert (EvCb(a="ok", e=7).pack() in d) is has_ok, status
+        assert EvCb(a="bad", e=7).pack() in d
