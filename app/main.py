@@ -29,6 +29,14 @@ from app.tg.notify import AiogramSender, SendQueue
 log = logging.getLogger("app")
 
 
+def create_fluxer_session(proxy: str = "") -> aiohttp.ClientSession:
+    """Session for Fluxer REST + gateway; `proxy` (FLUXER_PROXY) is an http/socks4/socks5 URL."""
+    if not proxy:
+        return aiohttp.ClientSession()
+    from aiohttp_socks import ProxyConnector
+    return aiohttp.ClientSession(connector=ProxyConnector.from_url(proxy, rdns=True))
+
+
 class RedactingFilter(logging.Filter):
     """Never let tokens reach the logs."""
 
@@ -98,7 +106,10 @@ async def run(settings: Settings) -> None:
     delivery = Delivery(repo, queue, settings)
     queue.on_forbidden = delivery.on_forbidden
 
-    http = aiohttp.ClientSession()
+    http = aiohttp.ClientSession()  # direct: AUTO_VERIFY downloads
+    fluxer_http = create_fluxer_session(settings.fluxer_proxy)
+    if settings.fluxer_proxy:
+        log.info("Fluxer via proxy %s", settings.fluxer_proxy.split("@")[-1])
     llm = DeepSeekClient(settings, repo)
     worker = LLMWorker(settings.llm_workers)
     router = Router(repo, delivery, llm, worker, settings, http=http)
@@ -124,9 +135,9 @@ async def run(settings: Settings) -> None:
             log.warning("DEEPSEEK_API_KEY is empty: summaries, digests and auto-pick are disabled")
 
         if settings.fluxer_token:
-            rest = FluxerREST(http, settings.fluxer_api_base, settings.fluxer_token, settings.fluxer_auth_mode)
+            rest = FluxerREST(fluxer_http, settings.fluxer_api_base, settings.fluxer_token, settings.fluxer_auth_mode)
             ctx.rest = rest
-            gateway = FluxerGateway(http, settings.fluxer_gateway, settings.fluxer_token, settings.fluxer_auth_mode,
+            gateway = FluxerGateway(fluxer_http, settings.fluxer_gateway, settings.fluxer_token, settings.fluxer_auth_mode,
                                     router.handle_dispatch)
             ctx.gateway = gateway
             backfill = Backfiller(rest, repo, router, max_messages=settings.backfill_max_messages,
@@ -193,6 +204,7 @@ async def run(settings: Settings) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
         await worker.stop()
         await http.close()
+        await fluxer_http.close()
         await bot.session.close()
         await repo.close()
         log.info("Bye")

@@ -29,6 +29,7 @@ cp .env.example .env
 | `ADMIN_IDS` | ваш Telegram ID (например, от [@userinfobot](https://t.me/userinfobot)), через запятую |
 | `TG_DEFAULT_CHAT_ID` | (необязательно) ID группы/канала для публичной ленты; бот должен быть там и иметь право писать |
 | `TG_PROXY` | (необязательно) прокси для Bot API, если Telegram заблокирован; см. ниже |
+| `FLUXER_PROXY` | (необязательно) прокси для REST и gateway Fluxer, если Fluxer заблокирован или работает через раз; см. ниже |
 | `DEEPSEEK_API_KEY` | https://platform.deepseek.com. Без ключа работают `instant` и `raw`. `summary` тогда шлёт сырой текст, а `digest` ждёт, пока появится LLM. |
 
 ```bash
@@ -41,9 +42,9 @@ docker compose logs -f
 
 Данные (SQLite) лежат в `./data`. Перезапуск не теряет состояние.
 
-### Если api.telegram.org заблокирован
+### Если api.telegram.org или Fluxer заблокирован
 
-Укажите прокси в `.env`: `TG_PROXY=socks5://127.0.0.1:10808` (подходят `http://`, `socks5://`, `socks4://`, логин и пароль можно задать в URL). Через прокси идут только запросы к Bot API; Fluxer и DeepSeek ходят напрямую. Если прокси слушает `127.0.0.1` на самом хосте, контейнеру нужна сеть хоста. Создайте рядом `docker-compose.override.yml` (он в `.gitignore`, `git pull` его не трогает):
+Укажите прокси в `.env`: `TG_PROXY=socks5://127.0.0.1:10808` для Bot API и `FLUXER_PROXY=socks5://127.0.0.1:10808` для REST и gateway Fluxer (подходят `http://`, `socks5://`, `socks4://`, логин и пароль можно задать в URL). Переменные независимы. DeepSeek и проверка файлов (`AUTO_VERIFY`) всегда ходят напрямую. Если прокси слушает `127.0.0.1` на самом хосте, контейнеру нужна сеть хоста. Создайте рядом `docker-compose.override.yml` (он в `.gitignore`, `git pull` его не трогает):
 
 ```yaml
 services:

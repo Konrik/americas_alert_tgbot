@@ -48,3 +48,15 @@ async def test_create_bot_proxy():
     assert proxied.session.proxy == "socks5://127.0.0.1:10808"
     await plain.session.close()
     await proxied.session.close()
+
+
+async def test_create_fluxer_session_proxy():
+    from aiohttp_socks import ProxyConnector
+
+    from app.main import create_fluxer_session
+    plain = create_fluxer_session("")
+    assert not isinstance(plain.connector, ProxyConnector)
+    proxied = create_fluxer_session("socks5://127.0.0.1:10808")
+    assert isinstance(proxied.connector, ProxyConnector)
+    await plain.close()
+    await proxied.close()

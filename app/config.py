@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     fluxer_api_base: str = "https://api.fluxer.app/v1"
     fluxer_gateway: str = "wss://gateway.fluxer.app/?v=1&encoding=json"
     fluxer_web_base: str = "https://web.fluxer.app"  # for "open in Fluxer" links
+    fluxer_proxy: str = ""              # REST + gateway via this proxy, e.g. socks5://127.0.0.1:10808
 
     # --- Telegram -------------------------------------------------------------
     tg_bot_token: str = ""
