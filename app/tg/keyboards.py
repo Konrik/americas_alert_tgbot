@@ -34,7 +34,7 @@ def notification_kb(ev: EventRow, audience: str, web_base: str) -> Kb:
         row.append(Btn(text="⭐ Доверять автору", callback_data=EvCb(a="tr", e=ev.id).pack()))
     row.append(Btn(text="🔇 Заглушить канал", callback_data=EvCb(a="mu", e=ev.id).pack()))
     rows.append(row)
-    rows.append([Btn(text="👎 Мусор", callback_data=EvCb(a="bad", e=ev.id).pack())])
+    rows.append([Btn(text="❌ Мусор", callback_data=EvCb(a="bad", e=ev.id).pack())])
     return Kb(inline_keyboard=rows)
 
 

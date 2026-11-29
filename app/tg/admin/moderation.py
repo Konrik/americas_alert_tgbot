@@ -32,7 +32,7 @@ async def cb_event(cb: CallbackQuery, callback_data: EvCb, state: FSMContext, ct
         await cb.answer(f"🔇 #{ch.name if ch else ev.channel_id} заглушён (режим off)", show_alert=True)
     elif a == "bad":
         await ctx.repo.add_feedback(ev.message_id, "bad")
-        await cb.answer("👎 Учту: такое присылать не нужно")
+        await cb.answer("❌ Учту: такое присылать не нужно")
     elif a == "ok":
         res = await ctx.delivery.approve(ev.id)
         await cb.answer("✅ Разослано" if res and res.status in ("approved", "sent") else "Уже обработано")
