@@ -212,6 +212,12 @@ class Router:
                 known_versions = {v.lower() for v in (anchor.meta.get("versions") or [])} if anchor else set()
                 new_versions = [v for v in fast.versions if v.lower() not in known_versions]
                 worth_push = "everyone" in fast.triggers or bool(new_versions)
+            if worth_push and fast.triggers == {"keyword"} and self.llm.available:
+                # A keyword alone is weak evidence ("how do I make my own build?" in a chat channel):
+                # ask the LLM first and push only if it is news. Files, file hosts, versions and
+                # @everyone still push instantly.
+                self.worker.submit(("kw-gate", msg.id), lambda: self._keyword_gate(msg, block))
+                return
             if worth_push:
                 ev = await self._create_event(
                     msg.guild_id or "", msg.channel_id, msg, fast, kind="instant", urls=new_urls, dup=len(dup),
@@ -239,6 +245,16 @@ class Router:
                     self._schedule_summary(ev.id, self.settings.llm_debounce_sec)
                 else:
                     self._bg_task(self.delivery.refresh(ev.id))
+
+    async def _keyword_gate(self, msg: Message, block: Block) -> None:
+        ev = await self._summarize_messages(msg.guild_id or "", msg.channel_id, [msg], kind="instant",
+                                            extra_meta={"keyword_gated": True})
+        if ev is None:
+            log.info("message %s: keyword only, LLM says not news -> no push", msg.id)
+            return
+        if block.anchor_event_id is None:
+            block.anchor_event_id = ev.id
+        block.event_ids.append(ev.id)
 
     async def _merge_extra(self, ev: EventRow, fast: FastResult) -> None:
         """A continuation may carry hashes / versions / files that belong in the anchor post."""

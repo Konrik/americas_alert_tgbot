@@ -52,6 +52,49 @@ async def test_instant_no_trigger_is_not_pushed(app):
     assert app.sender.calls == []
 
 
+def chatter(text: str) -> Message:
+    # trusted author (see trust_all) so moderation does not hold the post back
+    return fresh("general_junk.json", channel_id=CH_ANN, content=text,
+                 author={"id": CHANDLER, "username": "chandler"})
+
+
+async def test_instant_keyword_only_not_news_is_not_pushed(app):
+    app.llm.default = {"relevant": False, "items": []}
+    await app.router.on_message(chatter("guys do you know how to do my own build?"))
+    await app.settle()
+    assert len(app.llm.prompts) == 1      # the LLM was asked before any push
+    assert app.sender.calls == []
+
+
+async def test_instant_keyword_only_news_is_pushed_with_summary(app):
+    await trust_all(app)
+    app.llm.default = {"relevant": True, "items": [{"type": "RELEASE", "text": "Новый билд от автора X."}]}
+    await app.router.on_message(chatter("new build is up, grab it in the pins"))
+    await app.settle()
+    s = app.sender.sends(GROUP)
+    assert len(s) == 1 and "Новый билд от автора X." in s[0].text
+    assert "сводка готовится" not in s[0].text
+
+
+async def test_instant_keyword_only_llm_fails_still_pushes(app):
+    await trust_all(app)
+    app.llm.fail = True                   # available, but the call fails -> fail open
+    await app.router.on_message(chatter("new build is up, grab it in the pins"))
+    await app.settle()
+    s = app.sender.sends(GROUP)
+    assert len(s) == 1 and "без сводки" in s[0].text and "grab it in the pins" in s[0].text
+
+
+async def test_instant_keyword_only_pushes_at_once_when_llm_down(app):
+    await trust_all(app)
+    app.llm.available = False
+    app.llm.fail = True
+    await app.router.on_message(chatter("new build is up, grab it in the pins"))
+    await app.settle()
+    assert len(app.sender.sends(GROUP)) == 1
+    assert app.llm.prompts == []
+
+
 async def test_instant_multipart_announcement_merges_into_anchor(app):
     await trust_all(app)
     app.llm.default = {"relevant": True, "items": [{"type": "RELEASE", "text": "Вышел 0.4.2"},
