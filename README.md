@@ -28,6 +28,7 @@ cp .env.example .env
 | `TG_BOT_TOKEN` | [@BotFather](https://t.me/BotFather) |
 | `ADMIN_IDS` | ваш Telegram ID (например, от [@userinfobot](https://t.me/userinfobot)), через запятую |
 | `TG_DEFAULT_CHAT_ID` | (необязательно) ID группы/канала для публичной ленты; бот должен быть там и иметь право писать |
+| `TG_PROXY` | (необязательно) прокси для Bot API, если Telegram заблокирован; см. ниже |
 | `DEEPSEEK_API_KEY` | https://platform.deepseek.com. Без ключа работают `instant` и `raw`. `summary` тогда шлёт сырой текст, а `digest` ждёт, пока появится LLM. |
 
 ```bash
@@ -39,6 +40,16 @@ docker compose logs -f
 ```
 
 Данные (SQLite) лежат в `./data`. Перезапуск не теряет состояние.
+
+### Если api.telegram.org заблокирован
+
+Укажите прокси в `.env`: `TG_PROXY=socks5://127.0.0.1:10808` (подходят `http://`, `socks5://`, `socks4://`, логин и пароль можно задать в URL). Через прокси идут только запросы к Bot API; Fluxer и DeepSeek ходят напрямую. Если прокси слушает `127.0.0.1` на самом хосте, контейнеру нужна сеть хоста. Создайте рядом `docker-compose.override.yml` (он в `.gitignore`, `git pull` его не трогает):
+
+```yaml
+services:
+  monitor:
+    network_mode: host
+```
 
 ### Запуск без Docker
 

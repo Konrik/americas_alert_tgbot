@@ -89,7 +89,9 @@ async def run(settings: Settings) -> None:
     repo = Repo(settings.db_path)
     await repo.connect()
 
-    bot = create_bot(settings.tg_bot_token)
+    bot = create_bot(settings.tg_bot_token, proxy=settings.tg_proxy)
+    if settings.tg_proxy:
+        log.info("Telegram via proxy %s", settings.tg_proxy.split("@")[-1])
     sender = AiogramSender(bot)
     queue = SendQueue(sender, global_rate=settings.tg_global_rate, chat_interval=settings.tg_chat_interval,
                       group_per_minute=settings.tg_group_per_minute)

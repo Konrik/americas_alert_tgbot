@@ -114,7 +114,7 @@ async def test_full_service(tmp_path, monkeypatch):
     await repo.close()
 
     bot = FakeBot()
-    monkeypatch.setattr(main_mod, "create_bot", lambda token: bot)
+    monkeypatch.setattr(main_mod, "create_bot", lambda token, **kw: bot)
     monkeypatch.setattr(main_mod, "create_dispatcher", lambda ctx: FakeDispatcher())
 
     async def no_commands(*a, **k):

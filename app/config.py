@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     # --- Telegram -------------------------------------------------------------
     tg_bot_token: str = ""
+    tg_proxy: str = ""                  # e.g. socks5://127.0.0.1:10808 if api.telegram.org is blocked
     tg_default_chat_id: int | None = None
     tg_default_topic_id: int | None = None
     admin_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)

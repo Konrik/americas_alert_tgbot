@@ -38,3 +38,13 @@ async def test_dispatcher_routes(app, monkeypatch):
     # approval request went to admins only
     assert any("Заявка на подписку" in c.text for c in app.sender.sends(ADMIN))
     await bot.session.close()
+
+
+async def test_create_bot_proxy():
+    token = "123456:" + "A" * 35
+    plain = create_bot(token)
+    assert plain.session.proxy is None
+    proxied = create_bot(token, proxy="socks5://127.0.0.1:10808")
+    assert proxied.session.proxy == "socks5://127.0.0.1:10808"
+    await plain.session.close()
+    await proxied.session.close()

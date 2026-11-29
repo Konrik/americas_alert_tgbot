@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
@@ -13,8 +14,10 @@ from app.tg.admin import moderation, servers, system
 from app.tg.admin.middleware import AdminCallbackGuard, AdminOnlyMiddleware, IsAdmin
 
 
-def create_bot(token: str) -> Bot:
-    return Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+def create_bot(token: str, proxy: str = "") -> Bot:
+    """`proxy` (TG_PROXY): http://, socks5:// or socks4:// URL for all Bot API requests."""
+    session = AiohttpSession(proxy=proxy) if proxy else None
+    return Bot(token=token, session=session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 
 
 def create_dispatcher(ctx: AppContext) -> Dispatcher:
