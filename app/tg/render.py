@@ -5,12 +5,14 @@ The body is built once per event; only a small audience footer differs (admins s
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass, field
 
 from app.core.fastpath import domain_matches, domain_of
 from app.db.repo import EventRow
 
 TG_LIMIT = 4096
+EXCERPT_LIMIT = 500
 SEP = "━━━━━━━━━━━━"
 CATEGORY_EMOJI = {
     "RELEASE": "⚡", "LAUNCHER": "🚀", "LEAK": "💧", "IMPORTANT": "❗",
@@ -81,6 +83,14 @@ class RenderCtx:
     hash_channel_names: dict[str, str] = field(default_factory=dict)  # channel_id -> name
 
 
+def source_excerpt(source: dict[str, str], limit: int = EXCERPT_LIMIT) -> str:
+    """Original message text(s) in message order, trimmed to `limit` chars."""
+    keys = sorted(source, key=lambda k: int(k) if k.isdigit() else 0)
+    text = "\n".join(t for t in ((source[k] or "").strip() for k in keys) if t)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
 def untrusted_links(ev: EventRow, trusted_domains: set[str]) -> list[str]:
     return [u for u in ev.links if not domain_matches(domain_of(u), trusted_domains)]
 
@@ -106,10 +116,17 @@ def render_event(ev: EventRow, ctx: RenderCtx, audience: str) -> list[str]:
         for i, para in enumerate(ev.text.split("\n")):
             if para.strip():
                 lines.append(("📝 " if i == 0 else "") + esc(para))
-    elif state == "pending":
-        lines.append("⏳ <i>сводка готовится…</i>")
-    elif state == "unavailable":
-        lines.append("⚠️ <i>без сводки (LLM недоступна)</i>")
+    else:
+        # No summary (yet): show what triggered the push so the post is never empty.
+        excerpt = source_excerpt(ev.source) if ev.kind == "instant" and not meta.get("raw") else ""
+        if excerpt:
+            lines.append(f"<blockquote>{esc(excerpt)}</blockquote>")
+        if state == "pending":
+            lines.append("⏳ <i>сводка готовится…</i>")
+        elif state == "unavailable":
+            lines.append("⚠️ <i>без сводки (LLM недоступна)</i>")
+        elif state == "none":
+            lines.append("🤷 <i>не новость, по мнению LLM</i>")
 
     raw = meta.get("raw")
     if raw:

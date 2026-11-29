@@ -122,3 +122,17 @@ def test_admin_footer_only_for_admin():
     assert "На модерации" in render_event(e, ctx, "admin")[0]
     assert "На модерации" not in render_event(e, ctx, "group")[0]
     assert "На модерации" not in render_event(e, ctx, "subscriber")[0]
+
+
+def test_instant_without_summary_shows_source_excerpt():
+    src = {"2": "second <part>", "1": "guys do you know how to do my own build?"}
+    ctx = RenderCtx("G", "general", False)
+    pending = render_event(ev(source=src, meta={"summary_state": "pending"}), ctx, "group")[0]
+    assert "<blockquote>guys do you know how to do my own build?\nsecond &lt;part&gt;</blockquote>" in pending
+    assert "сводка готовится" in pending
+    none = render_event(ev(source=src, meta={"summary_state": "none"}), ctx, "admin")[0]
+    assert "<blockquote>" in none and "не новость" in none
+    done = render_event(ev(source=src, text="Release 1.2", meta={"summary_state": "done"}), ctx, "group")[0]
+    assert "<blockquote>" not in done and "Release 1.2" in done
+    long = render_event(ev(source={"1": "x" * 2000}), ctx, "group")[0]
+    assert "x" * 500 + "…" in long and "x" * 501 not in long
