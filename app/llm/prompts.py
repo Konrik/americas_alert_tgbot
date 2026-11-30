@@ -50,6 +50,24 @@ AUTOPICK_SYSTEM = """Ты помогаешь админу настроить м�
 Если сомневаешься — off. Отвечай строго в формате json:
 {"channels": [{"id": "...", "mode": "instant|summary|raw|digest|off", "why": "очень кратко"}]}"""
 
+RELEASE_SYSTEM = """Ты пересказываешь описание релиза с GitHub (release notes, обычно на английском, markdown)
+для Telegram-канала игрового сообщества. Выдели главное: что нового, что исправлено и что пользователю
+нужно сделать (заменить файл, включить настройку, заново прогреть кэш и т. п.).
+Дай 2–6 пунктов по-русски, каждый — одно короткое предложение, самое важное первым.
+Названия настроек, клавиш и версий оставляй как есть. Хэши, ссылки и длинные списки pull request не переписывай.
+Если описания нет — один пункт по названию релиза и файлам.
+Отвечай строго JSON: {"summary": ["пункт", "пункт"]}"""
+
+
+def release_user(repo: str, rel: dict, body_limit: int = 8000) -> str:
+    body = (rel.get("body") or "").strip()
+    if len(body) > body_limit:
+        body = body[:body_limit] + "\n…(обрезано)"
+    assets = ", ".join(a.get("name") or "?" for a in rel.get("assets") or []) or "—"
+    return (f"Репозиторий: {repo}\nТег: {rel.get('tag_name')}\nНазвание: {rel.get('name') or '—'}\n"
+            f"Pre-release: {'да' if rel.get('prerelease') else 'нет'}\nФайлы: {assets}\n\n"
+            f"Описание:\n{body or '(пусто)'}\n\nОтветь json.")
+
 
 def filter_user(messages: list[dict], *, guild: str, channel: str, already_sent: list[str],
                 bad_examples: list[str], note: str | None = None) -> str:

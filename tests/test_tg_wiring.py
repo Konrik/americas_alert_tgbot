@@ -76,8 +76,8 @@ async def test_editor_group_member_button_through_dispatcher(app, monkeypatch):
     ctx = AppContext(settings=app.settings, repo=app.repo, queue=app.queue, delivery=app.delivery,
                      llm=app.llm, worker=app.worker, router=app.router)  # type: ignore[arg-type]
     from app.tg import user as user_mod
-    from app.tg.admin import moderation, servers, system
-    for r in (system.router, servers.router, moderation.router, user_mod.router):
+    from app.tg.admin import github, moderation, servers, system
+    for r in (system.router, servers.router, github.router, moderation.router, user_mod.router):
         r._parent_router = None  # module-level routers: detach from the dispatcher of the previous test
     dp = create_dispatcher(ctx)
     bot = create_bot("123456:" + "A" * 35)

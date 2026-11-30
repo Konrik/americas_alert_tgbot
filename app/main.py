@@ -14,6 +14,7 @@ import aiohttp
 
 from app.config import Settings, get_settings
 from app.context import AppContext
+from app.core.github import GitHubWatcher
 from app.core.health import Health
 from app.core.router import Router
 from app.db.repo import Repo
@@ -81,7 +82,8 @@ class RedactingFilter(logging.Filter):
 def setup_logging(settings: Settings) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
-    handler.addFilter(RedactingFilter([settings.fluxer_token, settings.tg_bot_token, settings.deepseek_api_key]))
+    handler.addFilter(RedactingFilter([settings.fluxer_token, settings.tg_bot_token, settings.deepseek_api_key,
+                                             settings.github_token]))
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(settings.log_level.upper())
@@ -137,6 +139,7 @@ async def run(settings: Settings) -> None:
     router = Router(repo, delivery, llm, worker, settings, http=http)
     ctx = AppContext(settings=settings, repo=repo, queue=queue, delivery=delivery, llm=llm, worker=worker,
                      router=router, bot=bot)
+    ctx.github = GitHubWatcher(repo, delivery, llm, settings, session=http)  # GitHub is reachable directly
 
     tasks: list[asyncio.Task] = []
     stop = asyncio.Event()
@@ -204,6 +207,7 @@ async def run(settings: Settings) -> None:
         worker.start()
         scheduler = DigestScheduler(repo, settings.digest_interval_hours, router.run_digests)
         tasks.append(asyncio.create_task(scheduler.run(), name="digest"))
+        tasks.append(asyncio.create_task(ctx.github.run(), name="github"))
 
         dp = create_dispatcher(ctx)
         tasks.append(asyncio.create_task(

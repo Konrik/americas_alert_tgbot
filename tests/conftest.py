@@ -162,6 +162,16 @@ async def build_app(tmp_path: Path, **settings_kw: Any) -> App:
     return App(settings, repo, sender, queue, delivery, llm, worker, router)
 
 
+@pytest.fixture(autouse=True)
+def _detach_tg_routers():
+    """Module-level aiogram routers can be attached once; every test may build a fresh dispatcher."""
+    from app.tg import user as user_mod
+    from app.tg.admin import github, moderation, servers, system
+    for r in (system.router, servers.router, github.router, moderation.router, user_mod.router):
+        r._parent_router = None
+    yield
+
+
 @pytest_asyncio.fixture
 async def app(tmp_path: Path):
     a = await build_app(tmp_path)

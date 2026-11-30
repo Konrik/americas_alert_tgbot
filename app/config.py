@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     llm_price_output: float = 0.6
     llm_peak_multiplier: float = 2.0    # 01-04 & 06-10 UTC Mon-Fri
 
+    # --- GitHub releases (/github) ----------------------------------------------
+    github_token: str = ""              # optional: 5000 API requests/h instead of 60
+    github_poll_minutes: int = 10
+
     # --- Processing -------------------------------------------------------------
     merge_window_sec: int = 90
     digest_interval_hours: int = 6

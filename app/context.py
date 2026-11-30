@@ -10,6 +10,7 @@ from app.fluxer.models import Channel, Guild
 
 if TYPE_CHECKING:
     from app.config import Settings
+    from app.core.github import GitHubWatcher
     from app.core.health import Health
     from app.core.router import Router
     from app.db.repo import Repo
@@ -37,6 +38,7 @@ class AppContext:
     gateway: "FluxerGateway | None" = None
     backfill: "Backfiller | None" = None
     health: "Health | None" = None
+    github: "GitHubWatcher | None" = None
     bot: Any = None
     bot_username: str | None = None
     fluxer_user: dict | None = None

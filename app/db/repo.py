@@ -17,7 +17,32 @@ log = logging.getLogger(__name__)
 SCHEMA_V1 = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # Each entry upgrades the DB from version i to i+1.
-MIGRATIONS: list[str] = [SCHEMA_V1]
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS gh_repos (                 -- GitHub repositories watched for releases
+    repo            TEXT PRIMARY KEY COLLATE NOCASE,  -- owner/name as GitHub spells it
+    chat_id         INTEGER,                          -- NULL = admins' DMs
+    topic_id        INTEGER,
+    chat_title      TEXT,
+    added_by        INTEGER,
+    added_at        INTEGER NOT NULL,
+    etag            TEXT,
+    checked_at      INTEGER,
+    last_error      TEXT,
+    last_tag        TEXT,
+    last_name       TEXT,
+    last_published  TEXT,
+    last_url        TEXT,
+    last_prerelease INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS gh_seen (
+    repo       TEXT NOT NULL COLLATE NOCASE,
+    release_id INTEGER NOT NULL,
+    ts         INTEGER NOT NULL,
+    PRIMARY KEY (repo, release_id)
+);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
 
 DEFAULT_CATEGORIES = ("RELEASE", "LAUNCHER", "LEAK", "IMPORTANT")
 CHANNEL_MODES = ("off", "instant", "summary", "raw", "digest")
@@ -112,6 +137,34 @@ class SeenRow:
     event_id: int | None
     links: list[str]
     channel_id: str | None
+
+
+@dataclass
+class GhRepoRow:
+    repo: str
+    chat_id: int | None
+    topic_id: int | None
+    chat_title: str | None
+    added_by: int | None
+    added_at: int
+    etag: str | None
+    checked_at: int | None
+    last_error: str | None
+    last_tag: str | None
+    last_name: str | None
+    last_published: str | None
+    last_url: str | None
+    last_prerelease: bool
+
+
+GH_FIELDS = ("chat_id", "topic_id", "chat_title", "etag", "checked_at", "last_error", "last_tag", "last_name",
+             "last_published", "last_url", "last_prerelease")
+
+
+def _gh(r: aiosqlite.Row) -> GhRepoRow:
+    d = dict(r)
+    d["last_prerelease"] = bool(d["last_prerelease"])
+    return GhRepoRow(**d)
 
 
 def _event(r: aiosqlite.Row) -> EventRow:
@@ -255,6 +308,46 @@ class Repo:
         else:
             chats.discard(chat_id)
         await self.set_kv("editor_chats", ",".join(str(c) for c in sorted(chats)))
+
+    # ------------------------------------------------------------------ GitHub releases
+    async def gh_repos(self) -> list[GhRepoRow]:
+        return [_gh(r) for r in await self._all("SELECT * FROM gh_repos ORDER BY added_at, repo")]
+
+    async def gh_get(self, name: str) -> GhRepoRow | None:
+        r = await self._one("SELECT * FROM gh_repos WHERE repo=?", (name,))
+        return _gh(r) if r else None
+
+    async def gh_add(self, name: str, *, chat_id: int | None, topic_id: int | None, chat_title: str | None,
+                     added_by: int | None) -> None:
+        await self._exec(
+            "INSERT INTO gh_repos(repo, chat_id, topic_id, chat_title, added_by, added_at) VALUES(?,?,?,?,?,?) "
+            "ON CONFLICT(repo) DO UPDATE SET repo=excluded.repo, chat_id=excluded.chat_id, "
+            "topic_id=excluded.topic_id, chat_title=excluded.chat_title",
+            (name, chat_id, topic_id, chat_title, added_by, now()))
+
+    async def gh_update(self, name: str, **fields: Any) -> None:
+        bad = set(fields) - set(GH_FIELDS)
+        assert not bad, bad
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        vals = [int(v) if isinstance(v, bool) else v for v in fields.values()]
+        await self._exec(f"UPDATE gh_repos SET {cols} WHERE repo=?", (*vals, name))
+
+    async def gh_delete(self, name: str) -> bool:
+        cur = await self._exec("DELETE FROM gh_repos WHERE repo=?", (name,))
+        await self._exec("DELETE FROM gh_seen WHERE repo=?", (name,))
+        return cur.rowcount > 0
+
+    async def gh_seen(self, name: str) -> set[int]:
+        return {r["release_id"] for r in await self._all("SELECT release_id FROM gh_seen WHERE repo=?", (name,))}
+
+    async def gh_mark_seen(self, name: str, release_ids: Iterable[int]) -> None:
+        assert self.db
+        ts = now()
+        await self.db.executemany("INSERT OR IGNORE INTO gh_seen(repo, release_id, ts) VALUES(?,?,?)",
+                                  [(name, int(i), ts) for i in release_ids])
+        await self.db.commit()
 
     # ------------------------------------------------------------------ guilds
     async def upsert_guild(self, guild_id: str, name: str) -> tuple[GuildRow, bool]:
