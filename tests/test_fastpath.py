@@ -62,6 +62,17 @@ def test_file_links_and_attachments():
     assert r2.files == ["game-1.0.7z"]
 
 
+def test_fluxer_attachments_count_by_file_type_only():
+    def att(name):
+        return {"id": name, "filename": name, "url": f"https://fluxerusercontent.com/attachments/1/2/{name}?ex=1"}
+    for name in ("image.png", "3ngy0nypsu3i1.gif", "message.txt", "frame_00400_plane0_raw.png"):
+        assert fp.analyze(msg("W GOONERS", attachments=[att(name)])).triggers == set(), name
+    assert fp.analyze(msg("menu", attachments=[att("Z-ROX_Mod_Menu.zip")])).triggers == {"file"}
+    assert fp.analyze(msg("https://fluxerusercontent.com/attachments/1/2/tool.dll?ex=1")).triggers == {"file"}
+    r = fp.analyze(msg("magnet:?xt=urn:btih:a46e75b9feff01bbf4cd6542c279d514f533cb4a&dn=Whiplash"))
+    assert r.triggers == {"magnet"} and r.guess_category("x") == "RELEASE"
+
+
 def test_junk_from_general_not_triggered_except_keyword():
     m = Message.from_dict(load("general_junk.json"))
     r = fp.analyze(m)

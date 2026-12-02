@@ -95,6 +95,41 @@ async def test_instant_keyword_only_pushes_at_once_when_llm_down(app):
     assert app.llm.prompts == []
 
 
+async def test_instant_everyone_chatter_asks_llm_first(app):
+    await trust_all(app)
+    app.llm.default = {"relevant": False, "items": []}
+    await app.router.on_message(chatter("@everyone We're getting closer to 35,000 members, thank you!"))
+    await app.settle()
+    assert len(app.llm.prompts) == 1 and app.sender.calls == []
+
+
+def shot(name: str) -> dict:
+    return {"id": name, "filename": name, "url": f"https://fluxerusercontent.com/attachments/1/2/{name}?ex=1",
+            "size": 1000}
+
+
+async def test_instant_screenshot_or_txt_alone_is_not_pushed(app):
+    await trust_all(app)
+    for i, name in enumerate(("image.png", "clip.gif", "message.txt")):
+        m = fresh("general_junk.json", id=f"13000000000000099{i}", channel_id=CH_ANN, content="W GOONERS 4K no DLSS",
+                  author={"id": CHANDLER, "username": "chandler"}, attachments=[shot(name)])
+        await app.router.on_message(m)
+    await app.settle()
+    assert app.sender.calls == [] and app.llm.prompts == []
+
+
+async def test_instant_real_file_and_magnet_push_at_once(app):
+    await trust_all(app)
+    app.llm.default = {"relevant": False, "items": []}
+    await app.router.on_message(fresh("general_junk.json", id="1300000000000000981", channel_id=CH_ANN,
+                                      content="mod menu", author={"id": CHANDLER, "username": "chandler"},
+                                      attachments=[shot("Z-ROX_Mod_Menu.zip")]))
+    await app.router.on_message(chatter(
+        "@everyone magnet:?xt=urn:btih:a46e75b9feff01bbf4cd6542c279d514f533cb4a&dn=Whiplash&xl=55902208"))
+    await app.settle()
+    assert len(app.sender.sends(GROUP)) == 2
+
+
 async def test_instant_multipart_announcement_merges_into_anchor(app):
     await trust_all(app)
     app.llm.default = {"relevant": True, "items": [{"type": "RELEASE", "text": "Вышел 0.4.2"},

@@ -16,12 +16,14 @@ HASH_RE = re.compile(r"\b[a-fA-F0-9]{32}\b|\b[a-fA-F0-9]{40}\b|\b[a-fA-F0-9]{64}
 URL_RE = re.compile(r"https?://[^\s<>()]+")
 VERSION_RE = re.compile(r"\b(?:v|ver\.?|version|build\s*#?)\s*\d+(?:\.\d+){0,3}\b", re.IGNORECASE)
 EVERYONE_RE = re.compile(r"@(?:everyone|here)\b")
+MAGNET_RE = re.compile(r"magnet:\?xt=urn:[a-z0-9]+:[a-z0-9]{20,}", re.IGNORECASE)
 
 HASH_ALGOS = {32: "MD5", 40: "SHA1", 64: "SHA256", 128: "SHA512"}
 
 FILE_EXTS = (
     "zip", "7z", "rar", "exe", "msi", "apk", "iso", "pak", "tar", "gz", "tgz", "xz", "bz2", "zst",
     "dmg", "pkg", "appimage", "deb", "rpm", "jar", "ipa", "obb", "bin", "cab", "torrent", "xapk",
+    "dll", "asi", "rpf",
 )
 FILENAME_RE = re.compile(r"[\w\-.()\[\]+]+\.(?:" + "|".join(FILE_EXTS) + r")\b", re.IGNORECASE)
 
@@ -31,9 +33,9 @@ FILEHOST_DOMAINS = {
     "workupload.com", "catbox.moe", "files.catbox.moe", "krakenfiles.com", "buzzheavier.com", "qiwi.gg",
     "send.cm", "transfer.sh", "wetransfer.com", "we.tl", "terabox.com", "uploadnow.io", "files.fm",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com",
-    # Fluxer attachment CDN / uploads (instance discovery: endpoints.media / upload_relay)
-    "fluxerusercontent.com", "media.fluxer.app", "uploads.fluxer.app", "cdn.fluxer.app",
 }
+# Fluxer's own attachment CDN is NOT a file host: screenshots, gifs and message.txt live there too.
+# An attachment counts only by its file type (FILE_EXTS -> trigger "file").
 # Hosts whose URLs carry volatile signatures in the query string: dedup ignores the query.
 SIGNED_QUERY_DOMAINS = {"fluxerusercontent.com", "media.fluxer.app", "cdn.fluxer.app", "uploads.fluxer.app",
                         "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
@@ -59,7 +61,7 @@ class HashInfo:
 
 @dataclass
 class FastResult:
-    triggers: set[str] = field(default_factory=set)   # file | filehost | version | keyword | everyone
+    triggers: set[str] = field(default_factory=set)   # file | filehost | magnet | version | keyword | everyone
     urls: list[str] = field(default_factory=list)      # all URLs, original form, ordered
     file_urls: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)      # filenames seen (attachments, URL basenames, text)
@@ -78,7 +80,7 @@ class FastResult:
         kws = set(self.keywords)
         if kws & {"leak", "leaked", "слив"} or re.search(r"(?<!\w)(leaks?|утечк\w*|слив\w*)(?!\w)", low):
             return "LEAK"
-        if self.triggers & {"file", "filehost", "version"}:
+        if self.triggers & {"file", "filehost", "magnet", "version"}:
             return "RELEASE"
         if "launcher" in low or "лаунчер" in low:
             return "LAUNCHER"
@@ -241,6 +243,9 @@ def analyze(msg: Message, guild_keywords: Iterable[str] = ()) -> FastResult:
         elif is_filehost_url(u):
             res.triggers.add("filehost")
             res.file_urls.append(u)
+
+    if MAGNET_RE.search(text):
+        res.triggers.add("magnet")
 
     for name in FILENAME_RE.findall(_strip_urls(text)):
         if name not in res.files:

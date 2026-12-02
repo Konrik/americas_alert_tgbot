@@ -27,6 +27,9 @@ from app.tg.render import esc
 
 log = logging.getLogger(__name__)
 
+# Not enough on their own for an instant push: the LLM decides first (real files, file hosts and magnets
+# push at once).
+WEAK_TRIGGERS = frozenset({"keyword", "version", "everyone"})
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
 IMAGE_MAX_BYTES = 10 * 1024 * 1024   # Telegram photo upload limit
@@ -223,7 +226,7 @@ class Router:
         block, is_new_block = self.merger.add(msg, "instant")
         if fast.triggered:
             new_urls, dup = await self.dedup.split_urls(fast.urls)
-            only_link_triggers = fast.triggers <= {"file", "filehost"}
+            only_link_triggers = fast.triggers <= {"file", "filehost", "magnet"}
             worth_push = bool(new_urls) or not only_link_triggers or not dup
             if worth_push and not is_new_block and block.anchor_event_id is not None and not new_urls:
                 # Part 2/3 of the same announcement: keywords alone don't justify a second push,
@@ -232,10 +235,10 @@ class Router:
                 known_versions = {v.lower() for v in (anchor.meta.get("versions") or [])} if anchor else set()
                 new_versions = [v for v in fast.versions if v.lower() not in known_versions]
                 worth_push = "everyone" in fast.triggers or bool(new_versions)
-            if worth_push and fast.triggers == {"keyword"} and self.llm.available:
-                # A keyword alone is weak evidence ("how do I make my own build?" in a chat channel):
-                # ask the LLM first and push only if it is news. Files, file hosts, versions and
-                # @everyone still push instantly.
+            if worth_push and fast.triggers <= WEAK_TRIGGERS and self.llm.available:
+                # Keywords, version numbers and @everyone are weak evidence ("how do I make my own build?",
+                # "@everyone 35K members!"): ask the LLM first and push only if it is news.
+                # Real files, file hosts and magnet links still push instantly.
                 self.worker.submit(("kw-gate", msg.id), lambda: self._keyword_gate(msg, block))
                 return
             if worth_push:
@@ -270,7 +273,7 @@ class Router:
         ev = await self._summarize_messages(msg.guild_id or "", msg.channel_id, [msg], kind="instant",
                                             extra_meta={"keyword_gated": True})
         if ev is None:
-            log.info("message %s: keyword only, LLM says not news -> no push", msg.id)
+            log.info("message %s: weak triggers only, LLM says not news -> no push", msg.id)
             return
         if block.anchor_event_id is None:
             block.anchor_event_id = ev.id
