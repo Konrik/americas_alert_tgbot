@@ -139,7 +139,7 @@ async def run(settings: Settings) -> None:
     router = Router(repo, delivery, llm, worker, settings, http=http)
     ctx = AppContext(settings=settings, repo=repo, queue=queue, delivery=delivery, llm=llm, worker=worker,
                      router=router, bot=bot)
-    ctx.github = GitHubWatcher(repo, delivery, llm, settings, session=http)  # GitHub is reachable directly
+    ctx.github = GitHubWatcher(repo, delivery, llm, settings, session=http, hub_session=fluxer_http)
 
     tasks: list[asyncio.Task] = []
     stop = asyncio.Event()

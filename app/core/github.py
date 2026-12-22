@@ -178,12 +178,14 @@ def release_kb(rel: dict) -> Kb | None:
 
 class GitHubWatcher:
     def __init__(self, repo: Any, delivery: Any, llm: Any, settings: Any,
-                 session: aiohttp.ClientSession | None = None) -> None:
+                 session: aiohttp.ClientSession | None = None,
+                 hub_session: aiohttp.ClientSession | None = None) -> None:
         self.repo = repo
         self.delivery = delivery
         self.llm = llm
         self.settings = settings
         self.session = session
+        self.hub_session = hub_session if hub_session is not None else session
         self._locks: dict[str, asyncio.Lock] = {}
         self._rate_reset = 0.0
         self.last_run: float | None = None
@@ -236,7 +238,7 @@ class GitHubWatcher:
 
     async def hub_get(self, name: str, *, releases: bool = False, etag: str | None = None):
         # Only the allowlisted forge. Never forward GitHub credentials or follow redirects.
-        if not name.startswith(HUB) or parse_spec(name) != name or self.session is None:
+        if not name.startswith(HUB) or parse_spec(name) != name or self.hub_session is None:
             raise GitHubError("Некорректный адрес GTAHub")
         url = HUB_API + "/repos/" + name[len(HUB):]
         if releases:
@@ -245,7 +247,7 @@ class GitHubWatcher:
         if etag:
             headers["If-None-Match"] = etag
         try:
-            async with self.session.get(url, headers=headers, allow_redirects=False,
+            async with self.hub_session.get(url, headers=headers, allow_redirects=False,
                                         timeout=aiohttp.ClientTimeout(total=25)) as r:
                 if r.status == 304:
                     return 304, None, etag

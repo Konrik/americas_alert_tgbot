@@ -233,3 +233,28 @@ async def test_gtahub_groups_and_451(app):
     await gh.check(REPO)
     assert len(gh.calls) == count + 1
     assert (await app.repo.gh_get(REPO)).last_error is None
+
+
+async def test_hub_uses_separate_client_without_github_credentials(app):
+    class Response:
+        status = 200
+        headers = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def json(self):
+            return [{"id": 42}]
+
+    class Hub:
+        def get(self, url, **kw):
+            assert url == "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases?limit=5"
+            assert "Authorization" not in kw["headers"]
+            assert kw["allow_redirects"] is False
+            return Response()
+
+    gh = GitHubWatcher(app.repo, app.delivery, app.llm, app.settings, hub_session=Hub())
+    assert await gh.releases("git.gtahub.st/skuza/vodka") == (200, [{"id": 42}], None)
