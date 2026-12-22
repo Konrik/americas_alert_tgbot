@@ -42,7 +42,20 @@ CREATE TABLE IF NOT EXISTS gh_seen (
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS gh_destinations (
+    repo TEXT NOT NULL COLLATE NOCASE REFERENCES gh_repos(repo) ON DELETE CASCADE,
+    chat_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL,
+    chat_title TEXT,
+    added_by INTEGER,
+    PRIMARY KEY (repo, chat_id, topic_id)
+);
+INSERT OR IGNORE INTO gh_destinations SELECT repo, coalesce(chat_id,0), coalesce(topic_id,0),
+    chat_title, added_by FROM gh_repos;
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
 
 DEFAULT_CATEGORIES = ("RELEASE", "LAUNCHER", "LEAK", "IMPORTANT")
 CHANNEL_MODES = ("off", "instant", "summary", "raw", "digest")
@@ -317,13 +330,33 @@ class Repo:
         r = await self._one("SELECT * FROM gh_repos WHERE repo=?", (name,))
         return _gh(r) if r else None
 
+    async def gh_subscribed(self, name: str, chat_id: int | None, topic_id: int | None) -> bool:
+        return bool(await self._one("SELECT 1 FROM gh_destinations WHERE repo=? AND chat_id=? AND topic_id=?",
+                                    (name, chat_id or 0, topic_id or 0)))
+
+    async def gh_destinations(self, name: str | None = None) -> list[GhRepoRow]:
+        sql = """SELECT r.repo, nullif(d.chat_id,0) AS chat_id, nullif(d.topic_id,0) AS topic_id,
+                 d.chat_title, d.added_by, r.added_at, r.etag, r.checked_at, r.last_error, r.last_tag,
+                 r.last_name, r.last_published, r.last_url, r.last_prerelease
+                 FROM gh_repos r JOIN gh_destinations d ON d.repo=r.repo"""
+        if name:
+            sql += " WHERE r.repo=?"
+        sql += " ORDER BY r.added_at,r.repo,d.chat_id,d.topic_id"
+        return [_gh(r) for r in await self._all(sql, (name,) if name else ())]
+
+    async def gh_unsubscribe(self, row: GhRepoRow) -> None:
+        await self._exec("DELETE FROM gh_destinations WHERE repo=? AND chat_id=? AND topic_id=?",
+                         (row.repo, row.chat_id or 0, row.topic_id or 0))
+        if not await self.gh_destinations(row.repo):
+            await self.gh_delete(row.repo)
+
     async def gh_add(self, name: str, *, chat_id: int | None, topic_id: int | None, chat_title: str | None,
                      added_by: int | None) -> None:
         await self._exec(
             "INSERT INTO gh_repos(repo, chat_id, topic_id, chat_title, added_by, added_at) VALUES(?,?,?,?,?,?) "
-            "ON CONFLICT(repo) DO UPDATE SET repo=excluded.repo, chat_id=excluded.chat_id, "
-            "topic_id=excluded.topic_id, chat_title=excluded.chat_title",
-            (name, chat_id, topic_id, chat_title, added_by, now()))
+            "ON CONFLICT(repo) DO NOTHING", (name, chat_id, topic_id, chat_title, added_by, now()))
+        await self._exec("INSERT OR IGNORE INTO gh_destinations VALUES(?,?,?,?,?)",
+                         (name, chat_id or 0, topic_id or 0, chat_title, added_by))
 
     async def gh_update(self, name: str, **fields: Any) -> None:
         bad = set(fields) - set(GH_FIELDS)
@@ -335,6 +368,7 @@ class Repo:
         await self._exec(f"UPDATE gh_repos SET {cols} WHERE repo=?", (*vals, name))
 
     async def gh_delete(self, name: str) -> bool:
+        await self._exec("DELETE FROM gh_destinations WHERE repo=?", (name,))
         cur = await self._exec("DELETE FROM gh_repos WHERE repo=?", (name,))
         await self._exec("DELETE FROM gh_seen WHERE repo=?", (name,))
         return cur.rowcount > 0

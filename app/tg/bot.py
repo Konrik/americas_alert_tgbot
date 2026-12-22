@@ -31,7 +31,7 @@ def create_dispatcher(ctx: AppContext) -> Dispatcher:
     admin.callback_query.filter(IsAdmin(admin_ids))
     admin.message.middleware(AdminOnlyMiddleware(admin_ids))
     admin.callback_query.middleware(AdminOnlyMiddleware(admin_ids))
-    admin.include_routers(system.router, servers.router, github.router)
+    admin.include_routers(system.router, servers.router)
 
     # Buttons under posts (+ the edit dialog): admins anywhere, everyone in an editor-mode chat.
     editor = Router(name="editor")
@@ -39,7 +39,8 @@ def create_dispatcher(ctx: AppContext) -> Dispatcher:
     editor.callback_query.filter(IsEditor(admin_ids))
     editor.include_router(moderation.router)
 
-    dp.include_routers(editor, admin, user.router)
+    # Release commands check per-group grants before doing any work.
+    dp.include_routers(github.router, editor, admin, user.router)
     return dp
 
 
@@ -48,7 +49,7 @@ async def set_commands(bot: Bot, admin_ids: list[int]) -> None:
     admin_cmds = [BotCommand(command=c, description=d) for c, d in (
         ("servers", "Серверы и каналы"), ("status", "Состояние"), ("usage", "Расход LLM"),
         ("users", "Подписчики"), ("invite", "Инвайт-код"), ("broadcast", "Рассылка"),
-        ("settings", "Настройки"), ("editors", "Режим редакции группы"), ("github", "Релизы GitHub"),
+        ("settings", "Настройки"), ("editors", "Режим редакции группы"), ("github", "Релизы GitHub и GTAHub"),
         ("help", "Помощь"))]
     for aid in admin_ids:
         try:

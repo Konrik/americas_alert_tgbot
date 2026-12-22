@@ -28,6 +28,15 @@ from app.tg.render import EXPANDABLE_FROM, SEP, esc, fmt_size, split_html_lines
 log = logging.getLogger(__name__)
 
 API = "https://api.github.com"
+HUB = "git.gtahub.st/"
+HUB_API = "https://git.gtahub.st/api/v1"
+PAUSED = "HTTP 451 · доступ ограничен, повтор через сутки"
+_HUB_SPEC = re.compile(r"(?:https?://)?git\.gtahub\.st/([\w-]{1,100})/([\w.-]{1,150}?)(?:\.git)?(?:/releases)?/?(?:[?#].*)?", re.I | re.ASCII)
+
+
+def repo_url(name: str) -> str:
+    return "https://" + (name if name.startswith(HUB) else "github.com/" + name)
+
 MSK = timezone(timedelta(hours=3))
 QUOTE_LIMIT = 1500       # chars of the original release notes in the post
 MAX_NEW_PER_CHECK = 5    # more new releases at once (long downtime): only the newest are posted
@@ -41,12 +50,19 @@ class GitHubError(Exception):
     pass
 
 
+class RestrictedRelease(GitHubError):
+    pass
+
+
 class RepoNotFound(GitHubError):
     pass
 
 
 def parse_spec(spec: str) -> str | None:
     """`https://github.com/owner/repo/releases/`, `github.com/owner/repo`, `owner/repo` -> `owner/repo`."""
+    hub = _HUB_SPEC.fullmatch((spec or "").strip().strip("<>"))
+    if hub and hub[2] not in (".", ".."):
+        return HUB + hub[1] + "/" + hub[2]
     m = _SPEC.match((spec or "").strip().strip("<>"))
     if not m or m.group(2) in (".", ".."):
         return None
@@ -107,8 +123,8 @@ def clean_markdown(md: str) -> str:
 def render_release(full_name: str, rel: dict, summary: list[str], state: str) -> list[str]:
     tag = rel.get("tag_name") or "?"
     name = (rel.get("name") or "").strip()
-    repo_url = f"https://github.com/{full_name}"
-    lines = [f'🐙 <b>Новый релиз</b> · <a href="{html.escape(repo_url)}">{esc(full_name)}</a>']
+    url = repo_url(full_name)
+    lines = [f'🐙 <b>Новый релиз</b> · <a href="{html.escape(url)}">{esc(full_name)}</a>']
     head = f"🏷 <b>{esc(tag)}</b>"
     if name and name != tag:
         head += f" — {esc(name)}"
@@ -156,7 +172,8 @@ def release_kb(rel: dict) -> Kb | None:
     url = rel.get("html_url") or ""
     if not url.startswith("https://"):
         return None
-    return Kb(inline_keyboard=[[Btn(text="🔗 Открыть релиз на GitHub", url=url)]])
+    site = "GTAHub" if url.startswith("https://" + HUB) else "GitHub"
+    return Kb(inline_keyboard=[[Btn(text=f"🔗 Открыть релиз на {site}", url=url)]])
 
 
 class GitHubWatcher:
@@ -200,6 +217,8 @@ class GitHubWatcher:
                     self.rate_remaining = int(remaining)
                 if r.status == 304:
                     return 304, None, etag
+                if r.status == 451:
+                    raise RestrictedRelease(PAUSED)
                 if r.status == 404:
                     raise RepoNotFound("репозиторий не найден (удалён, переименован или приватный)")
                 if r.status in (403, 429) and (remaining == "0" or r.headers.get("Retry-After")):
@@ -215,14 +234,49 @@ class GitHubWatcher:
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise GitHubError(f"GitHub недоступен: {e.__class__.__name__}") from e
 
+    async def hub_get(self, name: str, *, releases: bool = False, etag: str | None = None):
+        # Only the allowlisted forge. Never forward GitHub credentials or follow redirects.
+        if not name.startswith(HUB) or parse_spec(name) != name or self.session is None:
+            raise GitHubError("Некорректный адрес GTAHub")
+        url = HUB_API + "/repos/" + name[len(HUB):]
+        if releases:
+            url += "/releases?limit=5"
+        headers = {"Accept": "application/json", "User-Agent": "fluxer-tg-monitor"}
+        if etag:
+            headers["If-None-Match"] = etag
+        try:
+            async with self.session.get(url, headers=headers, allow_redirects=False,
+                                        timeout=aiohttp.ClientTimeout(total=25)) as r:
+                if r.status == 304:
+                    return 304, None, etag
+                if r.status == 451:
+                    raise RestrictedRelease(PAUSED)
+                if r.status != 200:
+                    raise GitHubError(f"GTAHub API: HTTP {r.status}")
+                data = await r.json()
+                if not isinstance(data, list if releases else dict):
+                    raise GitHubError("Некорректный ответ GTAHub")
+                return 200, data, r.headers.get("ETag")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+            raise GitHubError(f"GTAHub недоступен: {type(e).__name__}") from e
+
     async def resolve(self, spec: str) -> str:
         name = parse_spec(spec)
         if not name:
             raise ValueError(spec)
+        if name.startswith(HUB):
+            _, data, _ = await self.hub_get(name)
+            canonical = HUB + str(data.get("full_name") or "")
+            if canonical.lower() != name.lower():
+                raise GitHubError("Проверьте адрес проекта GTAHub")
+            return canonical
         _, data, _ = await self.api_get(f"/repos/{name}")
         return str(data.get("full_name") or name)
 
     async def releases(self, full_name: str, etag: str | None = None) -> tuple[int, list[dict], str | None]:
+        if full_name.startswith(HUB):
+            status, data, tag = await self.hub_get(full_name, releases=True, etag=etag)
+            return status, data or [], tag
         status, data, new_etag = await self.api_get(f"/repos/{full_name}/releases?per_page=10", etag)
         return status, (data if isinstance(data, list) else []), new_etag
 
@@ -241,24 +295,35 @@ class GitHubWatcher:
                   user_id: int | None) -> tuple[str, dict | None, bool]:
         """Returns (full_name, latest release or None, was it already watched)."""
         full = await self.resolve(spec)
-        _, rels, etag = await self.releases(full)
-        rels = published(rels)
         async with self._lock(full):
-            existed = await self.repo.gh_get(full) is not None
+            old = await self.repo.gh_get(full)
+            existed = await self.repo.gh_subscribed(full, chat_id, topic_id)
+            if old and self.paused(old):
+                raise RestrictedRelease(PAUSED)
+            _, rels, etag = await self.releases(full)
+            rels = published(rels)
             await self.repo.gh_add(full, chat_id=chat_id, topic_id=topic_id, chat_title=chat_title, added_by=user_id)
-            await self.repo.gh_mark_seen(full, [r["id"] for r in rels])
-            await self._store_latest(full, rels, etag)
+            if not old:
+                await self.repo.gh_mark_seen(full, [r["id"] for r in rels])
+                await self._store_latest(full, rels, etag)
         log.info("GitHub: watching %s -> chat %s", full, chat_id)
         return full, (rels[0] if rels else None), existed
+
+    @staticmethod
+    def paused(row: Any) -> bool:
+        return "HTTP 451" in (row.last_error or "") and time.time() - (row.checked_at or 0) < 86400
 
     async def check(self, full_name: str) -> list[dict]:
         """Ask GitHub once; post releases that were not seen before. Returns the posted releases."""
         async with self._lock(full_name):
             row = await self.repo.gh_get(full_name)
-            if not row:
+            if not row or self.paused(row):
                 return []
             try:
                 status, rels, etag = await self.releases(row.repo, row.etag)
+            except RestrictedRelease:
+                await self.repo.gh_update(row.repo, checked_at=int(time.time()), last_error=PAUSED)
+                return []
             except GitHubError as e:
                 await self.repo.gh_update(row.repo, checked_at=int(time.time()), last_error=str(e))
                 log.warning("GitHub %s: %s", row.repo, e)
@@ -335,7 +400,11 @@ class GitHubWatcher:
                 await queue.send(chat_id, p, topic_id=topic_id, silent=True)
             return True
 
-        targets = self.targets(row) if to is None else to
+        if to is None:
+            subscriptions = await self.repo.gh_destinations(row.repo)
+            targets = list(dict.fromkeys(t for sub in subscriptions for t in self.targets(sub)))
+        else:
+            targets = to
         sent = sum(await asyncio.gather(*(one(c, t) for c, t in targets)))
         log.info("GitHub %s %s posted to %d chat(s), summary=%s", row.repo, rel.get("tag_name"), sent, state)
         return sent

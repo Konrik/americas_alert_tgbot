@@ -31,7 +31,8 @@ HELP = """<b>Админка Fluxer → Telegram</b>
 /trust &lt;user_id&gt; [guild_id] — доверенный автор
 /bind &lt;guild_id&gt; — (в группе/теме) слать сюда уведомления сервера; /unbind &lt;guild_id&gt;
 /editors [off] — (в группе) все участники могут нажимать кнопки под новостями
-/github — релизы GitHub: add &lt;ссылка&gt;, del &lt;репо|№&gt;, status, show &lt;репо|№&gt;
+/editors add или /editors remove — в ответ на сообщение дать или отозвать право добавлять ссылки в этой группе
+/github — релизы GitHub и GTAHub: add &lt;ссылка&gt;, del &lt;репо|№&gt;, status, show &lt;репо|№&gt;
 /cancel — отменить ввод"""
 
 

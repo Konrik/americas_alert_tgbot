@@ -175,4 +175,61 @@ async def test_github_command_through_dispatcher(app, monkeypatch):
     assert len(app.sender.sends(ADMIN)) == 1 and "v2026.11.30.02" in app.sender.sends(ADMIN)[0].text
     await dp.feed_update(bot, cmd(ADMIN, ADMIN, "/github del 1"))
     assert "Больше не слежу" in answers[-1][1] and await app.repo.gh_repos() == []
+    await dp.feed_update(bot, cmd(ADMIN, GROUP, "/editors add 999"))
+    assert GROUP not in app.repo.editor_chats()
+    for other in (GROUP - 1, 999):
+        await dp.feed_update(bot, cmd(999, other, f"/github add {REPO}"))
+    assert not await app.repo.gh_repos()
+    await dp.feed_update(bot, cmd(999, GROUP, f"/github add {REPO}"))
+    assert await app.repo.gh_subscribed(REPO, GROUP, None)
+    await dp.feed_update(bot, cmd(999, GROUP, "/github del 1"))
+    assert await app.repo.gh_get(REPO)
+    await dp.feed_update(bot, cmd(ADMIN, GROUP, "/editors remove 999"))
+    await dp.feed_update(bot, cmd(ADMIN, GROUP, "/github del 1"))
+    await dp.feed_update(bot, cmd(999, GROUP, f"/github add {REPO}"))
+    assert not await app.repo.gh_repos()
     await bot.session.close()
+
+
+
+async def test_gtahub_groups_and_451(app):
+    from app.core.github import RestrictedRelease, release_kb
+    gh = watcher(app)
+    name = "git.gtahub.st/skuza/vodka"
+    assert parse_spec("https://" + name + "/releases") == name
+    assert parse_spec("https://" + name) == name
+    assert parse_spec("https://git.gtahub.st/larp-more-better/larp-more-better")
+    assert parse_spec("https://git.gtahub.st.evil.com/skuza/vodka") is None
+    assert parse_spec("https://git.gtahub.st/skuza/..") is None
+    url = "https://" + name + "/releases/tag/v2"
+    items = [rel(1, "v1", 1)]
+
+    async def get(repo, *, releases=False, etag=None):
+        assert repo == name
+        return 200, items if releases else {"full_name": "skuza/vodka"}, None
+
+    gh.hub_get = get
+    for group in (GROUP, GROUP-1, GROUP):
+        await gh.add(name, chat_id=group, topic_id=7, chat_title="g", user_id=ADMIN)
+    assert len(await app.repo.gh_destinations(name)) == 2
+    assert not await gh.check(name)
+    items.append(rel(2, "v2", 2, html_url=url))
+    assert len(await gh.check(name)) == 1
+    await app.queue.drain(timeout=2)
+    for group in (GROUP, GROUP-1):
+        assert len(app.sender.sends(group)) == 1
+        assert app.sender.sends(group)[0].topic_id == 7
+    assert "GTAHub" in release_kb(items[-1]).inline_keyboard[0][0].text
+    await app.repo.gh_unsubscribe((await app.repo.gh_destinations(name))[0])
+    assert len(await app.repo.gh_destinations(name)) == 1
+    await gh.add(REPO, chat_id=GROUP, topic_id=None, chat_title="g", user_id=ADMIN)
+    gh.error = RestrictedRelease("HTTP 451")
+    await gh.check(REPO)
+    count = len(gh.calls)
+    await gh.check_all()
+    assert len(gh.calls) == count
+    await app.repo.gh_update(REPO, checked_at=1)
+    gh.error = None
+    await gh.check(REPO)
+    assert len(gh.calls) == count + 1
+    assert (await app.repo.gh_get(REPO)).last_error is None

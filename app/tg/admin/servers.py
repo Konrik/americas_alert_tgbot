@@ -403,6 +403,23 @@ async def cmd_editors(message: Message, command: CommandObject, ctx: AppContext)
         return await message.answer(
             "Отправьте <code>/editors</code> в группе, чтобы все её участники могли нажимать кнопки под новостями "
             "(править, мусор, доверять автору, заглушить канал). <code>/editors off</code> выключает.")
+    args = (command.args or "").strip().lower().split()
+    if args and args[0] in ("add", "remove"):
+        reply = message.reply_to_message
+        target = reply.from_user if reply and not reply.sender_chat else None
+        uid = target.id if target and not target.is_bot else None
+        if len(args) > 1:
+            uid = int(args[1]) if len(args) == 2 and args[1].isascii() and args[1].isdigit() and len(args[1]) <= 16 else None
+        if not uid or uid >= 2**52:
+            return await message.answer("Ответьте на сообщение участника или укажите его числовой Telegram ID.")
+        grant = args[0] == "add"
+        await ctx.repo.set_kv(f"release_editor:{message.chat.id}:{uid}", "1" if grant else "0")
+        action = "разрешено" if grant else "отключено"
+        return await message.answer(f"Для <code>{uid}</code> добавление подписок через /github add "
+                                    f"в этой группе {action}.")
+    if args and args not in (["on"], ["off"], ["0"], ["no"], ["нет"], ["выкл"]):
+        return await message.answer("Для ссылок ответьте участнику командой /editors add или /editors remove. "
+                                    "Кнопки модерации для всей группы: /editors on или /editors off.")
     on = (command.args or "").strip().lower() not in ("off", "0", "no", "нет", "выкл")
     await ctx.repo.set_editor_chat(message.chat.id, on)
     title = esc(message.chat.title or str(message.chat.id))
